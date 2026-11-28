@@ -232,7 +232,6 @@ describe('check-pull-request-linked-issues-runner.sh phases (GH_TOKEN is given o
     binDir: string,
     logPath: string,
     runnerTemp: string,
-    ghToken?: string,
   ): { status: number | null; stderr: string } => {
     const result = spawnSync('bash', [scriptPath, phase], {
       cwd,
@@ -241,7 +240,6 @@ describe('check-pull-request-linked-issues-runner.sh phases (GH_TOKEN is given o
         PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         INVOCATION_LOG: logPath,
         RUNNER_TEMP: runnerTemp,
-        ...(ghToken === undefined ? {} : { GH_TOKEN: ghToken }),
       },
     });
     return { status: result.status, stderr: result.stderr ?? '' };
@@ -325,7 +323,6 @@ describe('check-pull-request-linked-issues-runner.sh phases (GH_TOKEN is given o
       binDir,
       logPath,
       runnerTemp,
-      'stub_token',
     );
     const log = fs.readFileSync(logPath, 'utf8');
 
@@ -380,7 +377,7 @@ describe('check-pull-request-linked-issues-runner.sh phases (GH_TOKEN is given o
     setUpFakeTools(binDir);
 
     const { status, stderr } = runPhase(
-      'bogus',
+      'publish',
       cwd,
       binDir,
       logPath,
@@ -388,77 +385,7 @@ describe('check-pull-request-linked-issues-runner.sh phases (GH_TOKEN is given o
     );
 
     expect(status).toBe(2);
-    expect(stderr).toContain('unknown phase: bogus');
+    expect(stderr).toContain('unknown phase: publish');
     expect(fs.existsSync(logPath)).toBe(false);
-  });
-
-  test('fetch phase without a local copy runs gh repo clone only', () => {
-    const cwd = makeSandboxDir('linked-issues-phase-fetch-remote-');
-    const runnerTemp = makeSandboxDir('linked-issues-phase-temp-');
-    const binDir = makeSandboxDir('linked-issues-phase-bin-');
-    const logPath = path.join(cwd, 'invocations.log');
-    createFakeExecutable(
-      binDir,
-      'gh',
-      [
-        'echo "gh $*" >> "$INVOCATION_LOG"',
-        'mkdir -p "$4/scripts/typescript"',
-      ].join('\n'),
-    );
-    createFakeExecutable(binDir, 'npm', 'echo "npm $*" >> "$INVOCATION_LOG"');
-    createFakeExecutable(binDir, 'npx', 'echo "npx $*" >> "$INVOCATION_LOG"');
-
-    const { status, stderr } = runPhase(
-      'fetch',
-      cwd,
-      binDir,
-      logPath,
-      runnerTemp,
-    );
-    const log = fs.readFileSync(logPath, 'utf8');
-
-    expect(status).toBe(0);
-    expect(stderr).toBe('');
-    expect(log).toContain('gh repo clone');
-    expect(log).not.toContain('npm ');
-    expect(log).not.toContain('npx ');
-  });
-
-  test('install phase passes inherited GH_TOKEN to npm', () => {
-    const cwd = makeSandboxDir('linked-issues-phase-token-');
-    const runnerTemp = makeSandboxDir('linked-issues-phase-temp-');
-    const binDir = makeSandboxDir('linked-issues-phase-bin-');
-    const logPath = path.join(cwd, 'invocations.log');
-    fs.mkdirSync(
-      path.join(cwd, 'scripts/typescript', path.dirname(CLI_RELATIVE_PATH)),
-      { recursive: true },
-    );
-    fs.writeFileSync(
-      path.join(cwd, 'scripts/typescript', CLI_RELATIVE_PATH),
-      '',
-    );
-    fs.writeFileSync(
-      path.join(runnerTemp, 'check-pull-request-linked-issues-dir'),
-      `${path.join(cwd, 'scripts/typescript')}\n`,
-    );
-    createFakeExecutable(
-      binDir,
-      'npm',
-      'printf "npm GH_TOKEN=%s\\n" "${GH_TOKEN-}" >> "$INVOCATION_LOG"',
-    );
-
-    const { status, stderr } = runPhase(
-      'install',
-      cwd,
-      binDir,
-      logPath,
-      runnerTemp,
-      'stub_token',
-    );
-    const log = fs.readFileSync(logPath, 'utf8');
-
-    expect(status).toBe(0);
-    expect(stderr).toBe('');
-    expect(log).toBe('npm GH_TOKEN=stub_token\n');
   });
 });

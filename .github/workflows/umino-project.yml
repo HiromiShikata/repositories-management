@@ -220,52 +220,11 @@ jobs:
           github.event.pull_request.user.login != 'app/dependabot'
         with:
           node-version: 24
-      - name: Detect linked-issues runner phase support
-        id: runner-phases
-        if: >-
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.user.login != 'app/dependabot'
-        run: |
-          if [ -f scripts/check-pull-request-linked-issues-runner.sh ] && grep -qF 'PHASE="${1:-all}"' scripts/check-pull-request-linked-issues-runner.sh; then
-            echo "phased=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "phased=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Fetch linked-issues check script
-        id: fetch-linked-issues-check-script
-        if: >-
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.user.login != 'app/dependabot' &&
-          steps.runner-phases.outputs.phased == 'true'
-        run: bash scripts/check-pull-request-linked-issues-runner.sh fetch
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ACCOUNT_OWNER: HiromiShikata
-      - name: Install linked-issues check dependencies
-        id: install-linked-issues-check-dependencies
-        if: >-
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.user.login != 'app/dependabot' &&
-          steps.runner-phases.outputs.phased == 'true'
-        run: bash scripts/check-pull-request-linked-issues-runner.sh install
-        env:
-          ACCOUNT_OWNER: HiromiShikata
       - name: Check linked issues in pull request description
         id: check-linked-issues
         if: >-
           github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.user.login != 'app/dependabot' &&
-          steps.runner-phases.outputs.phased == 'true'
-        run: bash scripts/check-pull-request-linked-issues-runner.sh run
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ACCOUNT_OWNER: HiromiShikata
-      - name: Check linked issues in pull request description with legacy runner
-        id: check-linked-issues-legacy
-        if: >-
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
-          github.event.pull_request.user.login != 'app/dependabot' &&
-          steps.runner-phases.outputs.phased == 'false'
+          github.event.pull_request.user.login != 'app/dependabot'
         run: bash scripts/check-pull-request-linked-issues-runner.sh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

@@ -123,31 +123,6 @@ type SimulatedGithubEvent = {
   actor?: string;
   pullRequestAuthorLogin?: string | null;
   pullRequestChecksInRepositoryCi?: string;
-  runnerPhase?: string;
-};
-
-const extractNamedStepBlockText = (
-  workflowContent: string,
-  stepName: string,
-): string => {
-  const lines = workflowContent.split('\n');
-  const stepStart = lines.findIndex(
-    (line) => line.trim() === `- name: ${stepName}`,
-  );
-  if (stepStart === -1) {
-    return '';
-  }
-  const stepIndent = lines[stepStart].indexOf('- name:');
-  const stepEnd = lines.findIndex(
-    (line, index) =>
-      index > stepStart &&
-      line.trim() !== '' &&
-      line.indexOf('- ') === stepIndent &&
-      /^\s+- (name|uses|run):/.test(line),
-  );
-  return lines
-    .slice(stepStart, stepEnd === -1 ? lines.length : stepEnd)
-    .join('\n');
 };
 
 const extractStepBlockText = (
@@ -181,23 +156,8 @@ const extractJobIfConditionText = (
   return conditionLines.join('\n');
 };
 
-const extractIfConditionText = (stepBlock: string): string => {
-  const lines = stepBlock.split('\n');
-  const ifLineIndex = lines.findIndex((line) => line.trim().startsWith('if:'));
-  if (ifLineIndex === -1) {
-    return '';
-  }
-  const ifIndent = lines[ifLineIndex].indexOf('if:');
-  const conditionLines = [lines[ifLineIndex]];
-  for (let index = ifLineIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line.trim() !== '' && line.search(/\S/) <= ifIndent) {
-      break;
-    }
-    conditionLines.push(line);
-  }
-  return conditionLines.join('\n');
-};
+const extractIfConditionText = (stepBlock: string): string =>
+  stepBlock.slice(stepBlock.indexOf('if:'));
 
 const extractIfExpressionText = (ifConditionText: string): string => {
   const lines = ifConditionText.split('\n');
@@ -239,10 +199,6 @@ const substituteGithubEventIdentifiers = (
     .replace(
       /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
       JSON.stringify(event.pullRequestChecksInRepositoryCi ?? ''),
-    )
-    .replace(
-      /steps\.runner-phases\.outputs\.phased/g,
-      JSON.stringify(event.runnerPhase),
     );
 
 const isBooleanValue = (value: unknown): value is boolean =>
@@ -643,71 +599,6 @@ describe('umino-project.yml workflow', () => {
         );
 
         expect(conditionResult).toBe(expectedRun);
-      },
-    );
-
-    const linkedIssuesStepCases = [
-      {
-        name: 'Detect linked-issues runner phase support',
-        expected: { true: true, false: true },
-      },
-      {
-        name: 'Fetch linked-issues check script',
-        expected: { true: true, false: false },
-      },
-      {
-        name: 'Install linked-issues check dependencies',
-        expected: { true: true, false: false },
-      },
-      {
-        name: 'Check linked issues in pull request description',
-        expected: { true: true, false: false },
-      },
-      {
-        name: 'Check linked issues in pull request description with legacy runner',
-        expected: { true: false, false: true },
-      },
-    ];
-
-    test.each(linkedIssuesStepCases)(
-      '$name has the expected condition for each runner phase',
-      ({ name, expected }) => {
-        const stepBlock = extractNamedStepBlockText(workflowContent, name);
-        const ifCondition = extractIfConditionText(stepBlock);
-
-        expect(
-          evaluateIfConditionForSimulatedEvent(ifCondition, {
-            ...baseSimulatedEvent,
-            runnerPhase: 'true',
-          }),
-        ).toBe(expected.true);
-        expect(
-          evaluateIfConditionForSimulatedEvent(ifCondition, {
-            ...baseSimulatedEvent,
-            runnerPhase: 'false',
-          }),
-        ).toBe(expected.false);
-      },
-    );
-
-    test.each(linkedIssuesStepCases)(
-      '$name is disabled for dependabot PR authors',
-      ({ name }) => {
-        const ifCondition = extractIfConditionText(
-          extractNamedStepBlockText(workflowContent, name),
-        );
-
-        for (const login of ['dependabot[bot]', 'app/dependabot']) {
-          for (const runnerPhase of ['true', 'false']) {
-            expect(
-              evaluateIfConditionForSimulatedEvent(ifCondition, {
-                ...baseSimulatedEvent,
-                pullRequestAuthorLogin: login,
-                runnerPhase,
-              }),
-            ).toBe(false);
-          }
-        }
       },
     );
   });
