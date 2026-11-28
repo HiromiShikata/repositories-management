@@ -1,6 +1,5 @@
 import { execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
-// @ts-expect-error js-yaml is available without a declaration package.
 import * as yaml from 'js-yaml';
 import * as os from 'os';
 import * as path from 'path';
@@ -245,7 +244,6 @@ describe('umino-project.yml workflow', () => {
   test('scopes the linked-issues GitHub App token to read-only permissions', () => {
     const isRecord = (value: unknown): value is Record<string, unknown> =>
       typeof value === 'object' && value !== null;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
     const workflow: unknown = yaml.load(workflowContent);
     const jobs =
       isRecord(workflow) && isRecord(workflow.jobs) ? workflow.jobs : {};
