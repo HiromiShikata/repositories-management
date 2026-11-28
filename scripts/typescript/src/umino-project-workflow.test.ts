@@ -1,5 +1,7 @@
 import { execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
+// @ts-expect-error js-yaml is available without a declaration package.
+import * as yaml from 'js-yaml';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -283,6 +285,39 @@ describe('umino-project.yml workflow', () => {
     path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
     'utf8',
   );
+
+  test('scopes the linked-issues GitHub App token to read-only permissions', () => {
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      typeof value === 'object' && value !== null;
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
+    const workflow: unknown = yaml.load(workflowContent);
+    const jobs =
+      isRecord(workflow) && isRecord(workflow.jobs) ? workflow.jobs : {};
+    const job = isRecord(jobs.check_pull_requests_to_link_issues)
+      ? jobs.check_pull_requests_to_link_issues
+      : {};
+    const steps: unknown[] = Array.isArray(job.steps) ? job.steps : [];
+    const appTokenStep = steps.find(
+      (step) => isRecord(step) && step.id === 'app-token',
+    );
+    const permissions =
+      isRecord(appTokenStep) && isRecord(appTokenStep.with)
+        ? appTokenStep.with
+        : {};
+
+    expect({
+      'permission-contents': permissions['permission-contents'],
+      'permission-issues': permissions['permission-issues'],
+    }).toEqual({
+      'permission-contents': 'read',
+      'permission-issues': 'read',
+    });
+    expect(
+      Object.entries(permissions).filter(
+        ([key, value]) => key.startsWith('permission-') && value === 'write',
+      ),
+    ).toEqual([]);
+  });
 
   describe('umino-job condition', () => {
     const uminoJobIfCondition = extractJobIfConditionText(
