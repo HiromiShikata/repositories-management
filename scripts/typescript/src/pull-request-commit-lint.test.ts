@@ -52,6 +52,27 @@ describe('pull-request-commit-lint.sh', () => {
       expectedExitCode: 0,
     },
     {
+      name: 'synchronize with EVENT_BEFORE absent from history uses the default branch start',
+      eventAction: 'synchronize',
+      eventBefore: 'absent',
+      prHeadSha: '',
+      expectedExitCode: 0,
+    },
+    {
+      name: 'edited pull request uses the default branch start',
+      eventAction: 'edited',
+      eventBefore: '',
+      prHeadSha: '',
+      expectedExitCode: 0,
+    },
+    {
+      name: 'reopened pull request uses the default branch start',
+      eventAction: 'reopened',
+      eventBefore: '',
+      prHeadSha: '',
+      expectedExitCode: 0,
+    },
+    {
       name: 'an existing PR_HEAD_SHA sets the end',
       eventAction: 'opened',
       eventBefore: '',
@@ -112,6 +133,8 @@ describe('pull-request-commit-lint.sh', () => {
             ? '0'.repeat(40)
             : testCase.eventBefore === 'non-ancestor'
               ? nonAncestorSha
+              : testCase.eventBefore === 'absent'
+                ? 'not-a-commit'
               : '';
       const prHeadSha =
         testCase.prHeadSha === 'existing' ? ancestorSha : testCase.prHeadSha === 'missing' ? 'not-a-commit' : '';
@@ -151,6 +174,89 @@ describe('pull-request-commit-lint.sh', () => {
         '--config',
         path.join(temporaryDirectory, 'config.js'),
       ]);
+    } finally {
+      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  test('a commit reachable from the base tip is not linted as part of a synchronize range', () => {
+    const temporaryDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pull-request-commit-lint-issue-701-'),
+    );
+    try {
+      runGit(temporaryDirectory, 'init', '-q');
+      runGit(temporaryDirectory, 'config', 'user.name', 'Test Author');
+      runGit(temporaryDirectory, 'config', 'user.email', 'test@example.com');
+      fs.writeFileSync(path.join(temporaryDirectory, 'file'), 'initial\n');
+      runGit(temporaryDirectory, 'add', 'file');
+      runGit(temporaryDirectory, 'commit', '-qm', 'initial');
+      runGit(temporaryDirectory, 'branch', '-M', 'main');
+      runGit(temporaryDirectory, 'branch', 'origin/main', 'main');
+
+      runGit(temporaryDirectory, 'checkout', '-qb', 'pull-request');
+      fs.writeFileSync(path.join(temporaryDirectory, 'file'), 'previous\n');
+      runGit(temporaryDirectory, 'commit', '-qam', 'previous push');
+      const previousPushSha = runGit(temporaryDirectory, 'rev-parse', 'HEAD');
+      fs.writeFileSync(path.join(temporaryDirectory, 'file'), 'current\n');
+      runGit(temporaryDirectory, 'commit', '-qam', 'current push');
+      const pullRequestHeadSha = runGit(temporaryDirectory, 'rev-parse', 'HEAD');
+
+      runGit(temporaryDirectory, 'checkout', '-q', 'main');
+      fs.writeFileSync(path.join(temporaryDirectory, 'base'), 'base tip\n');
+      runGit(temporaryDirectory, 'add', 'base');
+      runGit(temporaryDirectory, 'commit', '-qm', 'base branch tip');
+      const foreignBaseTipSha = runGit(temporaryDirectory, 'rev-parse', 'HEAD');
+      runGit(
+        temporaryDirectory,
+        'merge',
+        '--no-ff',
+        'pull-request',
+        '-m',
+        'synthetic merge ref',
+      );
+
+      const commitlintArgumentsPath = path.join(temporaryDirectory, 'arguments');
+      const commitlintPath = path.join(temporaryDirectory, 'commitlint');
+      fs.writeFileSync(
+        commitlintPath,
+        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$COMMITLINT_ARGUMENTS_PATH"\n',
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(path.join(temporaryDirectory, 'config.js'), 'module.exports = {};\n');
+
+      const result = spawnSync(
+        'bash',
+        [path.join(__dirname, '../../../scripts/pull-request-commit-lint.sh')],
+        {
+          cwd: temporaryDirectory,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            EVENT_ACTION: 'synchronize',
+            EVENT_BEFORE: previousPushSha,
+            DEFAULT_BRANCH_REF: 'origin/main',
+            PR_HEAD_SHA: pullRequestHeadSha,
+            COMMITLINT_BIN: commitlintPath,
+            COMMITLINT_CONFIG: path.join(temporaryDirectory, 'config.js'),
+            COMMITLINT_ARGUMENTS_PATH: commitlintArgumentsPath,
+          },
+        },
+      );
+
+      expect(result.status).toBe(0);
+      const toSha = fs
+        .readFileSync(commitlintArgumentsPath, 'utf8')
+        .split('\n')
+        .find((argument) => argument.startsWith('--to='))
+        ?.slice('--to='.length);
+      expect(toSha).toBe(pullRequestHeadSha);
+      expect(
+        runGit(
+          temporaryDirectory,
+          'rev-list',
+          `${previousPushSha}..${toSha}`,
+        ),
+      ).not.toContain(foreignBaseTipSha);
     } finally {
       fs.rmSync(temporaryDirectory, { recursive: true, force: true });
     }
