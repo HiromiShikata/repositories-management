@@ -331,9 +331,11 @@ describe('umino-project.yml workflow', () => {
         'bare-issue': 'BARE_ISSUE_OUTCOME',
         'commit-lint-title': 'COMMIT_LINT_TITLE_OUTCOME',
         'commit-lint-run': 'COMMIT_LINT_RUN_OUTCOME',
+        'commit-lint-checkout': 'COMMIT_LINT_CHECKOUT_OUTCOME',
         'gitleaks-download': 'GITLEAKS_DOWNLOAD_OUTCOME',
         'gitleaks-run': 'GITLEAKS_RUN_OUTCOME',
         'linked-issues': 'LINKED_ISSUES_OUTCOME',
+        'linked-issues-checkout': 'LINKED_ISSUES_CHECKOUT_OUTCOME',
       });
     });
 
