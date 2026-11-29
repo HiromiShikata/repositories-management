@@ -575,6 +575,58 @@ describe('umino-project.yml workflow', () => {
     );
   });
 
+  describe('Generate hs-bot-gh-ap installation token step condition', () => {
+    const appTokenIfCondition = extractIfConditionText(
+      extractStepBlockText(
+        workflowContent,
+        '- name: Generate hs-bot-gh-ap installation token',
+        '- uses: actions/checkout',
+      ),
+    );
+    const eventCases: {
+      name: string;
+      eventName: string;
+      action: string;
+      actor: string;
+      expected: boolean;
+    }[] = [
+      {
+        name: 'issues event by an ordinary actor',
+        eventName: 'issues',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        expected: true,
+      },
+      {
+        name: 'pull_request event by an ordinary actor',
+        eventName: 'pull_request',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        expected: true,
+      },
+      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
+        name: `pull_request event by ${actor}`,
+        eventName: 'pull_request',
+        action: 'opened',
+        actor,
+        expected: false,
+      })),
+    ];
+
+    test.each(eventCases)('$name evaluates to $expected', (eventCase) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(appTokenIfCondition, {
+          eventName: eventCase.eventName,
+          issueState: eventCase.eventName === 'issues' ? 'open' : null,
+          pullRequestState: eventCase.eventName === 'pull_request' ? 'open' : null,
+          action: eventCase.action,
+          actor: eventCase.actor,
+          repository: 'HiromiShikata/some-repo',
+        }),
+      ).toBe(eventCase.expected);
+    });
+  });
+
   describe('check_pull_requests_to_link_issues job condition', () => {
     const checkJobIfCondition = extractJobIfConditionText(
       workflowContent,
@@ -818,6 +870,15 @@ describe('umino-project.yml workflow', () => {
       const conditionResult = evaluateIfConditionForSimulatedEvent(
         checkJobIfCondition,
         { ...baseSimulatedEvent, actor: 'app/dependabot' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('excludes renovate[bot] actor', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, actor: 'renovate[bot]' },
       );
 
       expect(conditionResult).toBe(false);
