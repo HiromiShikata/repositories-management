@@ -59,6 +59,7 @@ jobs:
         id: app-token
         if: >-
           github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot'
+          && (github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
@@ -186,7 +187,8 @@ jobs:
           github.repository != 'HiromiShikata/test-repository' &&
           github.actor != 'dependabot[bot]' &&
           github.actor != 'renovate[bot]' &&
-          github.actor != 'app/dependabot'
+          github.actor != 'app/dependabot' &&
+          github.event.pull_request.head.repo.full_name == github.repository
         uses: pozil/auto-assign-issue@d6e511896e5f1d2408e74db74416647d8ff80c8c # v4.1.0
         with:
           assignees: HiromiShikata
@@ -295,18 +297,9 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
           DEFAULT_BRANCH_REF: origin/${{ github.event.repository.default_branch }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          FROM_REF="$DEFAULT_BRANCH_REF"
-          if [ "$EVENT_ACTION" = "synchronize" ] && [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$EVENT_BEFORE^{commit}" 2>/dev/null && git merge-base --is-ancestor "$EVENT_BEFORE" HEAD 2>/dev/null; then
-            FROM_REF="$EVENT_BEFORE"
-          fi
-          echo "Computed commit-lint range start (--from): $FROM_REF"
-          TO_REF="HEAD"
-          if [ -n "$PR_HEAD_SHA" ] && git cat-file -e "$PR_HEAD_SHA^{commit}" 2>/dev/null; then
-            TO_REF="$PR_HEAD_SHA"
-          fi
-          echo "Computed commit-lint range end (--to): $TO_REF"
-          /tmp/commitlint-run/node_modules/.bin/commitlint --from="$FROM_REF" --to="$TO_REF" --config $GITHUB_WORKSPACE/.github/workflows/configs/commitlint.config.cjs
+          COMMITLINT_BIN: /tmp/commitlint-run/node_modules/.bin/commitlint
+          COMMITLINT_CONFIG: $GITHUB_WORKSPACE/.github/workflows/configs/commitlint.config.cjs
+        run: bash scripts/pull-request-commit-lint.sh
       - name: Download and verify gitleaks binary
         id: gitleaks-download
         continue-on-error: true
