@@ -36,7 +36,7 @@ type CloseIssueEnvironment = {
 type StubIssue = {
   number: number;
   title: string;
-  author: { login: string };
+  author: { is_bot: boolean; login: string };
 };
 
 const runCloseIssueScript = (
@@ -99,12 +99,12 @@ describe('ci-success-default-branch-close-issue.sh', () => {
 
   test.each([
     {
-      name: 'exact title authored by github-actions[bot]',
+      name: 'exact title authored by app/github-actions',
       issues: [
         {
           number: 42,
           title: ISSUE_TITLE,
-          author: { login: 'github-actions[bot]' },
+          author: { is_bot: true, login: 'app/github-actions' },
         },
       ],
       expectedIssueNumber: 42,
@@ -115,7 +115,7 @@ describe('ci-success-default-branch-close-issue.sh', () => {
         {
           number: 43,
           title: `${ISSUE_TITLE} extra`,
-          author: { login: 'github-actions[bot]' },
+          author: { is_bot: true, login: 'app/github-actions' },
         },
       ],
       expectedIssueNumber: undefined,
@@ -126,7 +126,7 @@ describe('ci-success-default-branch-close-issue.sh', () => {
         {
           number: 44,
           title: '[CI] Default branch: Other CI failure',
-          author: { login: 'github-actions[bot]' },
+          author: { is_bot: true, login: 'app/github-actions' },
         },
       ],
       expectedIssueNumber: undefined,
@@ -137,18 +137,29 @@ describe('ci-success-default-branch-close-issue.sh', () => {
         {
           number: 45,
           title: ISSUE_TITLE.toLowerCase(),
-          author: { login: 'github-actions[bot]' },
+          author: { is_bot: true, login: 'app/github-actions' },
         },
       ],
       expectedIssueNumber: undefined,
     },
     {
-      name: 'exact title authored by another account',
+      name: 'exact title authored by a human account',
       issues: [
         {
           number: 46,
           title: ISSUE_TITLE,
-          author: { login: 'someone-else' },
+          author: { is_bot: false, login: 'someone-else' },
+        },
+      ],
+      expectedIssueNumber: undefined,
+    },
+    {
+      name: 'exact title authored by another app',
+      issues: [
+        {
+          number: 47,
+          title: ISSUE_TITLE,
+          author: { is_bot: true, login: 'app/some-other-app' },
         },
       ],
       expectedIssueNumber: undefined,
