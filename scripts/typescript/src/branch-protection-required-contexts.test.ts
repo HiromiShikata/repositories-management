@@ -15,8 +15,6 @@ const variableName = 'PULL_REQUEST_CHECKS_IN_REPOSITORY_CI';
 const variableEndpoint = `repos/${repository}/actions/variables/${variableName}`;
 
 const defaultContexts = [
-  'commit-lint',
-  'Check linked issues in pull requests',
   'umino-job',
 ];
 const repositoryCiContexts = ['ci', 'umino-job'];

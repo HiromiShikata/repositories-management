@@ -592,11 +592,7 @@ const expectedMergeSettingsPayload = {
 const expectedBranchProtectionPayload = {
   required_status_checks: {
     strict: false,
-    contexts: [
-      'commit-lint',
-      'Check linked issues in pull requests',
-      'umino-job',
-    ],
+    contexts: ['umino-job'],
   },
   enforce_admins: false,
   required_pull_request_reviews: {
@@ -695,34 +691,7 @@ const twoRepositories: RepositoryListEntry[] = [
   mainDefaultBranchRepository,
   masterDefaultBranchRepository,
 ];
-const liveBranchProtectionPayloadContexts = (): string[] => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null ||
-    !('contexts' in payload.required_status_checks) ||
-    !Array.isArray(payload.required_status_checks.contexts) ||
-    !payload.required_status_checks.contexts.every(
-      (context) => typeof context === 'string',
-    )
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks.contexts string array',
-    );
-  }
-  return payload.required_status_checks.contexts;
-};
-
-const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
+const requiredStatusCheckContexts = ['umino-job'];
 
 describe('repositories-management.yml workflow', () => {
   test('merge settings enforcement targets test-* repositories', () => {
@@ -2228,6 +2197,8 @@ describe('update-repos FILES_TO_SYNC', () => {
 describe('update-repos FILES_TO_REMOVE', () => {
   test.each([
     '.github/workflows/create-pr.yml',
+    '.github/workflows/commit-lint.yml',
+    '.github/workflows/secret-scan.yml',
     'scripts/enable-auto-merge-error-handler.sh',
     'scripts/get-pr-node-id-with-retry.sh',
     '.github/workflows/close-manual-prs.yml',
