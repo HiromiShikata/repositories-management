@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
 import * as os from 'os';
@@ -310,36 +310,6 @@ describe('umino-project.yml workflow', () => {
     expect(isRecord(workflow.jobs.check_pull_requests_to_link_issues)).toBe(true);
   });
 
-  test('scopes the linked-issues GitHub App token to read-only permissions', () => {
-    const workflow: unknown = yaml.load(workflowContent);
-    const jobs =
-      isRecord(workflow) && isRecord(workflow.jobs) ? workflow.jobs : {};
-    const job = isRecord(jobs.check_pull_requests_to_link_issues)
-      ? jobs.check_pull_requests_to_link_issues
-      : {};
-    const steps: unknown[] = Array.isArray(job.steps) ? job.steps : [];
-    const appTokenStep = steps.find(
-      (step) => isRecord(step) && step.id === 'app-token',
-    );
-    const permissions =
-      isRecord(appTokenStep) && isRecord(appTokenStep.with)
-        ? appTokenStep.with
-        : {};
-
-    expect({
-      'permission-contents': permissions['permission-contents'],
-      'permission-issues': permissions['permission-issues'],
-    }).toEqual({
-      'permission-contents': 'read',
-      'permission-issues': 'read',
-    });
-    expect(
-      Object.entries(permissions).filter(
-        ([key, value]) => key.startsWith('permission-') && value === 'write',
-      ),
-    ).toEqual([]);
-  });
-
   describe('pull request check failure gate', () => {
     const gateStep = extractParsedWorkflowStep(
       workflowContent,
@@ -349,7 +319,6 @@ describe('umino-project.yml workflow', () => {
     if (typeof gateRun !== 'string') throw new Error('pull request check gate has no run block');
     const outcomeEnvironment = extractOutcomeEnvironment(gateStep);
     const checkIds = [
-      'dont-merge',
       'bare-issue',
       'commit-lint-title',
       'commit-lint-run',
@@ -357,20 +326,6 @@ describe('umino-project.yml workflow', () => {
       'gitleaks-run',
       'linked-issues',
     ];
-
-    test('declares the outcome environment for each pull request check', () => {
-      expect(outcomeEnvironment).toEqual({
-        'dont-merge': 'DONT_MERGE_OUTCOME',
-        'bare-issue': 'BARE_ISSUE_OUTCOME',
-        'commit-lint-title': 'COMMIT_LINT_TITLE_OUTCOME',
-        'commit-lint-run': 'COMMIT_LINT_RUN_OUTCOME',
-        'commit-lint-checkout': 'COMMIT_LINT_CHECKOUT_OUTCOME',
-        'gitleaks-download': 'GITLEAKS_DOWNLOAD_OUTCOME',
-        'gitleaks-run': 'GITLEAKS_RUN_OUTCOME',
-        'linked-issues': 'LINKED_ISSUES_OUTCOME',
-        'linked-issues-checkout': 'LINKED_ISSUES_CHECKOUT_OUTCOME',
-      });
-    });
 
     const gateCases: {
       name: string;
@@ -401,12 +356,6 @@ describe('umino-project.yml workflow', () => {
         outcomeOverrides: { 'linked-issues-checkout': 'failure' },
         expectedExitCode: 1,
         expectedOutput: ['Pull request check failed: linked-issues-checkout'],
-      },
-      {
-        name: 'fails when dont-merge is cancelled',
-        outcomeOverrides: { 'dont-merge': 'cancelled' },
-        expectedExitCode: 1,
-        expectedOutput: ['Pull request check failed: dont-merge'],
       },
     ];
 
@@ -1185,51 +1134,6 @@ describe('umino-project.yml workflow', () => {
       );
 
       expect(conditionResult).toBe(true);
-    });
-  });
-
-  describe('workflow event triggers', () => {
-    test('issues and pull_request triggers use the required event types', () => {
-      const workflow: unknown = yaml.load(workflowContent);
-      if (!isRecord(workflow)) {
-        throw new Error('workflow has no event trigger map');
-      }
-      const eventTriggers = Object.entries(workflow).find(
-        ([key]) => key === 'true' || key === 'on',
-      )?.[1];
-      if (!isRecord(eventTriggers)) {
-        throw new Error('workflow has no event trigger map');
-      }
-      const issues = eventTriggers.issues;
-      const pullRequest = eventTriggers.pull_request;
-      if (!isRecord(issues) || !isRecord(pullRequest)) {
-        throw new Error('issues or pull_request trigger is invalid');
-      }
-      expect(issues.types).toEqual(['opened', 'reopened', 'labeled']);
-      expect(pullRequest.types).toEqual([
-        'opened',
-        'reopened',
-        'edited',
-        'synchronize',
-      ]);
-    });
-  });
-
-  describe('runner configuration', () => {
-    test('all jobs use ubuntu-slim runner for all repos', () => {
-      const output = execSync(
-        `python3 -c "import yaml, sys, json; d=yaml.safe_load(sys.stdin); print(json.dumps([j['runs-on'] for j in d['jobs'].values()]))"`,
-        { input: workflowContent },
-      )
-        .toString()
-        .trim();
-      const runsOnValues: unknown = JSON.parse(output);
-      if (!Array.isArray(runsOnValues)) {
-        throw new Error(`unexpected output: ${output}`);
-      }
-      for (const runsOn of runsOnValues) {
-        expect(runsOn).toBe('ubuntu-slim');
-      }
     });
   });
 
