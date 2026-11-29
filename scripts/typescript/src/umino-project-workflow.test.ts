@@ -246,6 +246,53 @@ const evaluateIfConditionForSimulatedEvent = (
   return evaluateSubstitutedBooleanExpression(substitutedExpressionText);
 };
 
+type ParsedWorkflowStep = {
+  name?: unknown;
+  run?: unknown;
+  env?: unknown;
+};
+
+const extractParsedWorkflowStep = (
+  workflowContent: string,
+  stepName: string,
+): ParsedWorkflowStep => {
+  const workflow = yaml.load(workflowContent) as {
+    jobs?: Record<string, { steps?: ParsedWorkflowStep[] }>;
+  };
+  const step = workflow.jobs?.['umino-job']?.steps?.find(
+    (candidate) => candidate.name === stepName,
+  );
+  if (!step) throw new Error(`workflow step was not found: ${stepName}`);
+  return step;
+};
+
+const extractOutcomeEnvironment = (
+  step: ParsedWorkflowStep,
+): Record<string, string> => {
+  if (!step.env || typeof step.env !== 'object' || Array.isArray(step.env)) {
+    throw new Error('pull request check gate step has no environment map');
+  }
+  const outcomeEnvironment: Record<string, string> = {};
+  for (const [environmentName, expression] of Object.entries(
+    step.env as Record<string, unknown>,
+  )) {
+    if (!environmentName.endsWith('_OUTCOME') || typeof expression !== 'string') {
+      throw new Error(`unexpected pull request check gate environment: ${environmentName}`);
+    }
+    const match = expression.match(/^\$\{\{ steps\.([^.]+)\.outcome \}\}$/);
+    if (!match) throw new Error(`unexpected outcome expression: ${expression}`);
+    outcomeEnvironment[match[1]] = environmentName;
+  }
+  return outcomeEnvironment;
+};
+
+const outcomeEnvironmentNameForCheck = (
+  outcomeEnvironment: Record<string, string>,
+  checkId: string,
+): string =>
+  outcomeEnvironment[checkId] ??
+  `${checkId.replace(/-/g, '_').toUpperCase()}_OUTCOME`;
+
 describe('umino-project.yml workflow', () => {
   const workflowContent = fs.readFileSync(
     path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -258,6 +305,95 @@ describe('umino-project.yml workflow', () => {
     };
     expect(workflow.jobs['umino-job']).toBeDefined();
     expect(workflow.jobs.check_pull_requests_to_link_issues).toBeUndefined();
+  });
+
+  describe('pull request check failure gate', () => {
+    const gateStep = extractParsedWorkflowStep(
+      workflowContent,
+      'Fail when a pull request check failed',
+    );
+    const gateRun = gateStep.run;
+    if (typeof gateRun !== 'string') throw new Error('pull request check gate has no run block');
+    const outcomeEnvironment = extractOutcomeEnvironment(gateStep);
+    const checkIds = [
+      'dont-merge',
+      'bare-issue',
+      'commit-lint-title',
+      'commit-lint-run',
+      'gitleaks-download',
+      'gitleaks-run',
+      'linked-issues',
+    ];
+
+    test('declares the outcome environment for each pull request check', () => {
+      expect(outcomeEnvironment).toEqual({
+        'dont-merge': 'DONT_MERGE_OUTCOME',
+        'bare-issue': 'BARE_ISSUE_OUTCOME',
+        'commit-lint-title': 'COMMIT_LINT_TITLE_OUTCOME',
+        'commit-lint-run': 'COMMIT_LINT_RUN_OUTCOME',
+        'gitleaks-download': 'GITLEAKS_DOWNLOAD_OUTCOME',
+        'gitleaks-run': 'GITLEAKS_RUN_OUTCOME',
+        'linked-issues': 'LINKED_ISSUES_OUTCOME',
+      });
+    });
+
+    const gateCases: {
+      name: string;
+      outcomeOverrides: Record<string, string>;
+      expectedExitCode: number;
+      expectedOutput: string[];
+    }[] = [
+      {
+        name: 'passes when every outcome is success or skipped',
+        outcomeOverrides: {},
+        expectedExitCode: 0,
+        expectedOutput: [],
+      },
+      ...checkIds.map((checkId) => ({
+        name: `fails when ${checkId} fails`,
+        outcomeOverrides: { [checkId]: 'failure' },
+        expectedExitCode: 1,
+        expectedOutput: [`Pull request check failed: ${checkId}`],
+      })),
+      {
+        name: 'fails when the commit-lint checkout fails',
+        outcomeOverrides: { 'commit-lint-checkout': 'failure' },
+        expectedExitCode: 1,
+        expectedOutput: ['Pull request check failed: commit-lint-checkout'],
+      },
+      {
+        name: 'fails when the linked-issues checkout fails',
+        outcomeOverrides: { 'linked-issues-checkout': 'failure' },
+        expectedExitCode: 1,
+        expectedOutput: ['Pull request check failed: linked-issues-checkout'],
+      },
+      {
+        name: 'fails when dont-merge is cancelled',
+        outcomeOverrides: { 'dont-merge': 'cancelled' },
+        expectedExitCode: 1,
+        expectedOutput: ['Pull request check failed: dont-merge'],
+      },
+    ];
+
+    test.each(gateCases)('$name', ({ outcomeOverrides, expectedExitCode, expectedOutput }) => {
+      const environment = Object.fromEntries(
+        Object.entries(outcomeEnvironment).map(([checkId, environmentName]) => [
+          environmentName,
+          checkId === 'linked-issues' ? 'skipped' : 'success',
+        ]),
+      );
+      for (const [checkId, outcome] of Object.entries(outcomeOverrides)) {
+        environment[outcomeEnvironmentNameForCheck(outcomeEnvironment, checkId)] = outcome;
+      }
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-c', gateRun], {
+        encoding: 'utf8',
+        env: { ...process.env, ...environment },
+      });
+
+      expect(result.status).toBe(expectedExitCode);
+      for (const outputLine of expectedOutput) expect(result.stdout).toContain(outputLine);
+      if (expectedOutput.length === 0) expect(result.stdout).toBe('');
+    });
   });
 
   describe('umino-job condition', () => {
