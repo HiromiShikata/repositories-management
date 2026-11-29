@@ -168,4 +168,46 @@ describe('ci-failure-issue-creator.yml workflow', () => {
       expect(result).toBe(false);
     });
   });
+
+  describe('close-resolved-issue job condition', () => {
+    const jobIfCondition = extractJobIfConditionText(
+      workflowContent,
+      'close-resolved-issue:',
+    );
+
+    const baseEvent: SimulatedWorkflowRunEvent = {
+      conclusion: 'success',
+      headBranch: 'main',
+      defaultBranch: 'main',
+      workflowRunName: 'Some Other Workflow',
+      githubWorkflow: 'CI Failure Issue Creator',
+    };
+
+    test.each([
+      {
+        name: 'successful run on the default branch from another workflow',
+        event: baseEvent,
+        expected: true,
+      },
+      {
+        name: 'failed run',
+        event: { ...baseEvent, conclusion: 'failure' },
+        expected: false,
+      },
+      {
+        name: 'successful run on another branch',
+        event: { ...baseEvent, headBranch: 'feature-branch' },
+        expected: false,
+      },
+      {
+        name: 'successful run from this workflow itself',
+        event: { ...baseEvent, workflowRunName: baseEvent.githubWorkflow },
+        expected: false,
+      },
+    ])('$name', ({ event, expected }) => {
+      expect(evaluateIfConditionForSimulatedEvent(jobIfCondition, event)).toBe(
+        expected,
+      );
+    });
+  });
 });

@@ -67,6 +67,7 @@ jobs:
             ".github/workflows/ci-failure-issue-creator.yml"
             "scripts/ci-fetch-check-run-details.sh"
             "scripts/ci-failure-default-branch-upsert-issue.sh"
+            "scripts/ci-success-default-branch-close-issue.sh"
             ".github/CODEOWNERS"
             ".github/copilot-instructions.md"
             ".github/instructions/code-review.instructions.md"
