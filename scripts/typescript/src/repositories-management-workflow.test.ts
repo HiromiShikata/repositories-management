@@ -592,11 +592,7 @@ const expectedMergeSettingsPayload = {
 const expectedBranchProtectionPayload = {
   required_status_checks: {
     strict: false,
-    contexts: [
-      'commit-lint',
-      'Check linked issues in pull requests',
-      'umino-job',
-    ],
+    contexts: ['umino-job'],
   },
   enforce_admins: false,
   required_pull_request_reviews: {
@@ -2615,16 +2611,14 @@ describe('repository-config required contexts per repository variable', () => {
       ),
     ).toEqual([]);
   });
-  test("a repository without the variable whose stale open pull request lacks a default context stays withheld, with today's listing", () => {
-    const withheldContexts = requiredStatusCheckContexts
-      .filter((context) => context !== 'umino-job')
-      .join(', ');
+  test("a repository without the variable whose stale open pull request lacks umino-job stays withheld", () => {
+    const withheldContexts = 'umino-job';
     const result = runStepScriptsExpectingFailure({
       stepNames: [helperStepName, branchProtectionStepName],
       repositories: [unprotectedRepository],
       unprotectedRepositories: [unprotectedRepository.name],
       openPullRequestCheckRuns: {
-        [unprotectedRepository.name]: [['umino-job']],
+        [unprotectedRepository.name]: [[]],
       },
       openPullRequestUpdatedAt: {
         [unprotectedRepository.name]: [stalePullRequestUpdatedAt],
