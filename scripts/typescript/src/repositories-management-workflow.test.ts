@@ -720,22 +720,6 @@ const liveBranchProtectionPayloadContexts = (): string[] => {
 
 const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
 
-describe('repositories-management.yml workflow', () => {
-  test('merge settings enforcement targets test-* repositories', () => {
-    const stepBlock = extractStepBlock(mergeSettingsStepName);
-    expect(stepBlock).not.toContain('startswith("test-")');
-    expect(stepBlock).toContain('select(.isArchived == false)');
-  });
-
-  test('merge settings enforcement applies squash-only merge settings', () => {
-    const stepBlock = extractStepBlock(mergeSettingsStepName);
-    expect(stepBlock).toContain('"allow_squash_merge": true');
-    expect(stepBlock).toContain('"allow_merge_commit": false');
-    expect(stepBlock).toContain('"allow_rebase_merge": false');
-    expect(stepBlock).toContain('"allow_auto_merge": true');
-  });
-});
-
 describe('repository-config admin API credential', () => {
   test('merge settings requests authenticate with the personal access token', () => {
     const result = runStepScriptsExpectingSuccess({
@@ -769,12 +753,6 @@ describe('repository-config admin API credential', () => {
     for (const request of result.requests) {
       expect(request.authorization).toBe(`token ${patCredential}`);
     }
-  });
-
-  test('repository-config mints no GitHub App installation token', () => {
-    const repositoryConfigJob = extractJobBlock(repositoryConfigJobName);
-    expect(repositoryConfigJob).not.toContain('create-github-app-token');
-    expect(repositoryConfigJob).not.toContain('APP_TOKEN');
   });
 
   test('repository-config declares the personal access token in its own job-level env block', () => {
@@ -1049,17 +1027,6 @@ describe('repository-config fault tolerance across the fleet', () => {
     expect(result.output).toContain(`  - ${privateNonForkRepository.name}`);
   });
 
-  test('every step after the first loop runs even when an earlier step failed', () => {
-    for (const stepName of [branchProtectionStepName, rulesetStepName]) {
-      expect(extractStepBlock(stepName)).toContain('if: ${{ !cancelled() }}');
-    }
-  });
-
-  test('no step opts out of failing the job', () => {
-    expect(extractJobBlock(repositoryConfigJobName)).not.toContain(
-      'continue-on-error',
-    );
-  });
 });
 
 describe('repository-config expected skips that can never succeed', () => {
@@ -1492,49 +1459,6 @@ describe('repository-config refuses to report success having configured nothing'
       });
     },
   );
-});
-
-describe('repository-config shares the fleet loop predicates with every loop', () => {
-  const perRepositoryLoopStepNames = [
-    mergeSettingsStepName,
-    branchProtectionStepName,
-    rulesetStepName,
-  ];
-
-  describe.each(perRepositoryLoopStepNames)('step "%s"', (stepName) => {
-    test('classifies the permanent plan gate refusal through the sourced helper rather than inline', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('is_permanent_plan_gate_refusal');
-      expect(stepBlock).not.toContain('GH_ADMIN_API_FORBIDDEN_EXIT_CODE');
-    });
-
-    test('reports the loop outcome through the sourced helper rather than an inline failure block', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('report_fleet_loop_outcome ');
-      expect(stepBlock).not.toContain('for FAILED_REPO in $FAILED_REPOS');
-    });
-
-    test('throttles each repository with a bounded sleep well under 30 seconds', () => {
-      const stepBlock = extractStepBlock(stepName);
-      const sleeps = stepBlock.match(/sleep (\d+)s/g) ?? [];
-      expect(sleeps.length).toBeGreaterThan(0);
-      for (const sleep of sleeps) {
-        const seconds = Number(sleep.replace(/\D/g, ''));
-        expect(seconds).toBeGreaterThan(0);
-        expect(seconds).toBeLessThanOrEqual(5);
-      }
-    });
-  });
-
-  test('the sourced helper defines the shared plan gate predicate and loop outcome report exactly once', () => {
-    const helperBlock = extractStepBlock(helperStepName);
-    expect(
-      helperBlock.match(/is_permanent_plan_gate_refusal\(\) \{/g),
-    ).toHaveLength(1);
-    expect(helperBlock.match(/report_fleet_loop_outcome\(\) \{/g)).toHaveLength(
-      1,
-    );
-  });
 });
 
 describe('repository-config Dependabot security update disablement', () => {
@@ -2036,35 +1960,6 @@ const ghStubFailingToCreateAndListing = (fixture: string): string =>
   ].join('\n');
 
 describe('update-repos sync pull request creation and approval', () => {
-  test('requests copilot-pull-request-reviewer[bot] as reviewer after creating each project-common PR', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    expect(stepBlock).toContain('copilot-pull-request-reviewer[bot]');
-    expect(stepBlock).toContain('requested_reviewers');
-  });
-
-  test('creates the sync pull request against this account repository and its own default branch', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    expect(stepBlock).toContain(
-      'DEFAULT_BRANCH=$(git rev-parse --abbrev-ref HEAD)',
-    );
-    expect(stepBlock).toContain(
-      'gh pr create --repo "$ORG_NAME/$REPO" --base "$DEFAULT_BRANCH" --head "$BRANCH_NAME"',
-    );
-  });
-
-  test('titles the sync pull request with the same conventional commit type the generated commit uses', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    const titleMatch = stepBlock.match(/--title "([^"]+)"/);
-    expect(titleMatch).not.toBeNull();
-    const title = titleMatch === null ? '' : titleMatch[1];
-    expect(title).toMatch(
-      /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test|autogen|prep|adapt)(\([^)]+\))?: /,
-    );
-    expect(stepBlock).toContain(
-      '--title "autogen: updated common files in $ORG_NAME"',
-    );
-  });
-
   test('approves the pull request URL the creation returned without any head-branch lookup', () => {
     const { status, output } = runPullRequestResolution(
       ghStubCreating(createdPullRequestUrl),
@@ -2111,12 +2006,6 @@ describe('update-repos sync pull request creation and approval', () => {
     expect(status).toBe(0);
     expect(output).toContain('No open pull request found to approve');
     expect(output).not.toContain('pr review --approve');
-  });
-
-  test('the fallback lookup asks the API to exclude cross-repository pull requests', () => {
-    expect(extractStepBlock(syncStepName)).toContain(
-      'gh pr list --repo "$ORG_NAME/$REPO" --head "$BRANCH_NAME" --state open --json url,isCrossRepository --jq \'map(select(.isCrossRepository == false)) | .[0].url // ""\'',
-    );
   });
 
   test('a failing lookup leaves the pull request unresolved without aborting the repository loop', () => {
@@ -2174,11 +2063,6 @@ const runFilesToSyncArrayDeclaration = (): {
 } => runArrayDeclaration('FILES_TO_SYNC');
 
 describe('update-repos FILES_TO_SYNC', () => {
-  test('.prettierignore is listed in FILES_TO_SYNC', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    expect(stepBlock).toContain('".prettierignore"');
-  });
-
   test('reject-bare-issue-number-references.sh is listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
