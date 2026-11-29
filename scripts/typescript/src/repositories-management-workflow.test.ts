@@ -1238,7 +1238,7 @@ describe('repository-config branch protection context-reporting precondition', (
       unprotectedRepositories: [unprotectedRepository.name],
       openPullRequestCheckRuns: {
         [unprotectedRepository.name]: [
-          [...requiredStatusCheckContexts, 'umino-job'],
+          [...requiredStatusCheckContexts, 'secret-scan'],
           [...requiredStatusCheckContexts],
         ],
       },
@@ -1459,6 +1459,49 @@ describe('repository-config refuses to report success having configured nothing'
       });
     },
   );
+});
+
+describe('repository-config shares the fleet loop predicates with every loop', () => {
+  const perRepositoryLoopStepNames = [
+    mergeSettingsStepName,
+    branchProtectionStepName,
+    rulesetStepName,
+  ];
+
+  describe.each(perRepositoryLoopStepNames)('step "%s"', (stepName) => {
+    test('classifies the permanent plan gate refusal through the sourced helper rather than inline', () => {
+      const stepBlock = extractStepBlock(stepName);
+      expect(stepBlock).toContain('is_permanent_plan_gate_refusal');
+      expect(stepBlock).not.toContain('GH_ADMIN_API_FORBIDDEN_EXIT_CODE');
+    });
+
+    test('reports the loop outcome through the sourced helper rather than an inline failure block', () => {
+      const stepBlock = extractStepBlock(stepName);
+      expect(stepBlock).toContain('report_fleet_loop_outcome ');
+      expect(stepBlock).not.toContain('for FAILED_REPO in $FAILED_REPOS');
+    });
+
+    test('throttles each repository with a bounded sleep well under 30 seconds', () => {
+      const stepBlock = extractStepBlock(stepName);
+      const sleeps = stepBlock.match(/sleep (\d+)s/g) ?? [];
+      expect(sleeps.length).toBeGreaterThan(0);
+      for (const sleep of sleeps) {
+        const seconds = Number(sleep.replace(/\D/g, ''));
+        expect(seconds).toBeGreaterThan(0);
+        expect(seconds).toBeLessThanOrEqual(5);
+      }
+    });
+  });
+
+  test('the sourced helper defines the shared plan gate predicate and loop outcome report exactly once', () => {
+    const helperBlock = extractStepBlock(helperStepName);
+    expect(
+      helperBlock.match(/is_permanent_plan_gate_refusal\(\) \{/g),
+    ).toHaveLength(1);
+    expect(helperBlock.match(/report_fleet_loop_outcome\(\) \{/g)).toHaveLength(
+      1,
+    );
+  });
 });
 
 describe('repository-config Dependabot security update disablement', () => {
@@ -2063,6 +2106,11 @@ const runFilesToSyncArrayDeclaration = (): {
 } => runArrayDeclaration('FILES_TO_SYNC');
 
 describe('update-repos FILES_TO_SYNC', () => {
+  test('.prettierignore is listed in FILES_TO_SYNC', () => {
+    const stepBlock = extractStepBlock(syncStepName);
+    expect(stepBlock).toContain('".prettierignore"');
+  });
+
   test('reject-bare-issue-number-references.sh is listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
@@ -2080,6 +2128,12 @@ describe('update-repos FILES_TO_SYNC', () => {
     expect(status).toBe(0);
     const syncedFilePaths = stdout.split('\n').filter((line) => line !== '');
     expect(syncedFilePaths).toContain(expectedSyncedFilePath);
+  });
+
+  test('the synced .prettierignore excludes shell scripts', () => {
+    const prettierIgnorePath = path.join(__dirname, '../../../.prettierignore');
+    const prettierIgnoreContent = fs.readFileSync(prettierIgnorePath, 'utf8');
+    expect(prettierIgnoreContent).toContain('*.sh');
   });
 
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
@@ -2101,12 +2155,12 @@ describe('update-repos FILES_TO_SYNC', () => {
 
 describe('update-repos FILES_TO_REMOVE', () => {
   test.each([
+    '.github/workflows/commit-lint.yml',
+    '.github/workflows/secret-scan.yml',
     '.github/workflows/create-pr.yml',
     'scripts/enable-auto-merge-error-handler.sh',
     'scripts/get-pr-node-id-with-retry.sh',
     '.github/workflows/close-manual-prs.yml',
-    '.github/workflows/commit-lint.yml',
-    '.github/workflows/secret-scan.yml',
     'scripts/enable-auto-merge-error-handler.test.ts',
   ])(
     '%s is listed in FILES_TO_REMOVE and not in FILES_TO_SYNC',
