@@ -123,6 +123,8 @@ type SimulatedGithubEvent = {
   pullRequestAuthorLogin?: string | null;
   pullRequestHeadRepository?: string;
   pullRequestChecksInRepositoryCi?: string;
+  boardAutoAddVariable?: string;
+  issueAuthorType?: string;
 };
 
 const substituteGithubEventIdentifiers = (
@@ -160,6 +162,18 @@ const substituteGithubEventIdentifiers = (
     .replace(
       /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
       JSON.stringify(event.pullRequestChecksInRepositoryCi ?? ''),
+    )
+    .replace(
+      /vars\.BOARD_AUTO_ADD/g,
+      event.boardAutoAddVariable === undefined
+        ? 'null'
+        : JSON.stringify(event.boardAutoAddVariable),
+    )
+    .replace(
+      /github\.event\.issue\.user\.type/g,
+      event.issueAuthorType === undefined
+        ? 'null'
+        : JSON.stringify(event.issueAuthorType),
     )
     .replace(/always\(\)/g, 'true');
 
@@ -1325,4 +1339,94 @@ describe('umino-project.yml workflow', () => {
       }
     });
   });
+});
+
+describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
+  const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
+    fs.readFileSync(
+      path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
+      'utf8',
+    ),
+    { kind: 'job', name: 'umino-job' },
+  );
+  const humanIssueEvent: SimulatedGithubEvent = {
+    eventName: 'issues',
+    issueState: 'open',
+    pullRequestState: null,
+    action: 'opened',
+    repository: 'HiromiShikata/some-repo',
+    actor: 'HiromiShikata',
+    issueAuthorType: 'User',
+  };
+
+  test.each([
+    {
+      caseName:
+        'human-created issue opened in a repository whose board auto-adds issues',
+      event: { ...humanIssueEvent, boardAutoAddVariable: 'true' },
+      expected: false,
+    },
+    {
+      caseName:
+        'bot-created issue opened in a repository whose board auto-adds issues',
+      event: {
+        ...humanIssueEvent,
+        actor: 'github-actions[bot]',
+        issueAuthorType: 'Bot',
+        boardAutoAddVariable: 'true',
+      },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue reopened in a repository whose board auto-adds issues',
+      event: {
+        ...humanIssueEvent,
+        action: 'reopened',
+        boardAutoAddVariable: 'true',
+      },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue opened in a repository without the variable',
+      event: humanIssueEvent,
+      expected: true,
+    },
+    {
+      caseName: 'human-created issue opened when the variable is false',
+      event: { ...humanIssueEvent, boardAutoAddVariable: 'false' },
+      expected: true,
+    },
+    {
+      caseName:
+        'pull request opened in a repository whose board auto-adds issues',
+      event: {
+        ...humanIssueEvent,
+        eventName: 'pull_request',
+        issueState: null,
+        pullRequestState: 'open',
+        boardAutoAddVariable: 'true',
+      },
+      expected: true,
+    },
+    {
+      caseName: 'labeled issue event in a repository without the variable',
+      event: { ...humanIssueEvent, action: 'labeled' },
+      expected: false,
+    },
+  ])(
+    'evaluates to $expected for $caseName',
+    ({
+      event,
+      expected,
+    }: {
+      event: SimulatedGithubEvent;
+      expected: boolean;
+    }) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, event),
+      ).toBe(expected);
+    },
+  );
 });

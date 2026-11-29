@@ -674,3 +674,7 @@ jobs:
             sleep 5s
           done
           report_fleet_loop_outcome "closing open Renovate pull requests" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
+      - name: Sync BOARD_AUTO_ADD repository variable for all repositories
+        if: ${{ !cancelled() }}
+        run: |
+          bash scripts/sync-board-auto-add-variable.sh
