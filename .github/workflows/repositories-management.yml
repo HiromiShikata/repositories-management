@@ -54,7 +54,6 @@ jobs:
           REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
-            ".github/workflows/commit-lint.yml"
             ".github/workflows/configs/commitlint.config.cjs"
             "scripts/reject-bare-issue-number-references.sh"
             "scripts/check-pull-request-linked-issues-runner.sh"
@@ -62,7 +61,6 @@ jobs:
             "scripts/project-board-selection.sh"
             "scripts/add-url-item-to-project-board.sh"
             ".github/workflows/api-created_issue_pr.yml"
-            ".github/workflows/secret-scan.yml"
             ".github/workflows/ci-failure-issue-creator.yml"
             "scripts/ci-fetch-check-run-details.sh"
             "scripts/ci-failure-default-branch-upsert-issue.sh"
@@ -74,6 +72,8 @@ jobs:
             ".prettierignore"
             )
           FILES_TO_REMOVE=(
+            ".github/workflows/commit-lint.yml"
+            ".github/workflows/secret-scan.yml"
             ".github/workflows/create-pr.yml"
             "scripts/enable-auto-merge-error-handler.sh"
             "scripts/enable-auto-merge-error-handler.test.ts"
@@ -420,7 +420,7 @@ jobs:
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
           REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork,defaultBranchRef | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring), .defaultBranchRef.name] | @tsv')
-          BRANCH_PROTECTION_PAYLOAD='{ "required_status_checks": { "strict": false, "contexts": ["commit-lint", "Check linked issues in pull requests", "umino-job"] }, "enforce_admins": false, "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": false }, "restrictions": null, "required_linear_history": false, "allow_force_pushes": false, "allow_deletions": false, "required_conversation_resolution": true }'
+          BRANCH_PROTECTION_PAYLOAD='{ "required_status_checks": { "strict": false, "contexts": ["umino-job"] }, "enforce_admins": false, "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": false }, "restrictions": null, "required_linear_history": false, "allow_force_pushes": false, "allow_deletions": false, "required_conversation_resolution": true }'
           # termux-app has classic branch protection disabled repository-wide because its default branch is guarded by a repository ruleset instead of classic branch protection, so this request can never succeed there.
           RULESET_PROTECTED_REPOSITORIES="termux-app"
           # deepmerge-yaml is a public fork of an upstream project this account tracks rather than develops, so its continuous integration is the upstream project's and reports only Build and Lint; this request would succeed there and would permanently block its every pull request against six required contexts that will never report.
