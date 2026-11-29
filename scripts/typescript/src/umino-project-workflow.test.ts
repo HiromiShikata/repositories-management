@@ -121,6 +121,7 @@ type SimulatedGithubEvent = {
   repository?: string;
   actor?: string;
   pullRequestAuthorLogin?: string | null;
+  pullRequestHeadRepository?: string;
   pullRequestChecksInRepositoryCi?: string;
 };
 
@@ -141,6 +142,10 @@ const substituteGithubEventIdentifiers = (
       event.pullRequestAuthorLogin === undefined
         ? 'undefined'
         : JSON.stringify(event.pullRequestAuthorLogin),
+    )
+    .replace(
+      /github\.event\.pull_request\.head\.repo\.full_name/g,
+      JSON.stringify(event.pullRequestHeadRepository ?? event.repository),
     )
     .replace(
       /github\.repository/g,
@@ -446,6 +451,8 @@ describe('umino-project.yml workflow', () => {
       eventName: string;
       action: string;
       actor: string;
+      repository?: string;
+      pullRequestHeadRepository?: string;
       expected: boolean;
     }[] = [
       {
@@ -460,13 +467,26 @@ describe('umino-project.yml workflow', () => {
         eventName: 'pull_request',
         action: 'opened',
         actor: 'HiromiShikata',
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepository: 'HiromiShikata/some-repo',
         expected: true,
+      },
+      {
+        name: 'pull_request event from a fork by an ordinary actor',
+        eventName: 'pull_request',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepository: 'OtherOwner/some-repo',
+        expected: false,
       },
       ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
         name: `pull_request event by ${actor}`,
         eventName: 'pull_request',
         action: 'opened',
         actor,
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepository: 'HiromiShikata/some-repo',
         expected: false,
       })),
     ];
@@ -479,7 +499,8 @@ describe('umino-project.yml workflow', () => {
           pullRequestState: eventCase.eventName === 'pull_request' ? 'open' : null,
           action: eventCase.action,
           actor: eventCase.actor,
-          repository: 'HiromiShikata/some-repo',
+          repository: eventCase.repository,
+          pullRequestHeadRepository: eventCase.pullRequestHeadRepository,
         }),
       ).toBe(eventCase.expected);
     });
@@ -925,6 +946,7 @@ describe('umino-project.yml workflow', () => {
       action: string;
       actor: string;
       repository: string;
+      pullRequestHeadRepository?: string;
       expected: boolean;
     }[] = [
       {
@@ -949,6 +971,14 @@ describe('umino-project.yml workflow', () => {
         expected: false,
       },
       {
+        name: 'opened from a fork',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepository: 'OtherOwner/some-repo',
+        expected: false,
+      },
+      {
         name: 'reopened by an ordinary actor',
         action: 'reopened',
         actor: 'HiromiShikata',
@@ -966,6 +996,7 @@ describe('umino-project.yml workflow', () => {
           action: testCase.action,
           actor: testCase.actor,
           repository: testCase.repository,
+          pullRequestHeadRepository: testCase.pullRequestHeadRepository,
         }),
       ).toBe(testCase.expected);
     });
