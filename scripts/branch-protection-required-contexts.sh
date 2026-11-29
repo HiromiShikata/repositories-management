@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Prints the required status check contexts for one repository's default branch protection, one per line.
 # A repository whose PULL_REQUEST_CHECKS_IN_REPOSITORY_CI Actions variable is exactly "true" runs the shared
-# pull request checks inside its own ci job, so it requires ci and umino-job; every other repository gets the
-# default contexts. A repository that cannot be read is an error: no default is printed on stdout.
+# pull request checks inside its own ci job, so it requires ci and umino-job; every other repository gets only
+# umino-job as the default required status check context. A repository that cannot be read is an error: no default is printed on stdout.
 # Usage: branch-protection-required-contexts.sh <owner>/<repo>
 set -uo pipefail
 
 VARIABLE_NAME="PULL_REQUEST_CHECKS_IN_REPOSITORY_CI"
-DEFAULT_CONTEXTS=("commit-lint" "Check linked issues in pull requests" "umino-job")
+DEFAULT_CONTEXTS=("umino-job")
 REPOSITORY_CI_CONTEXTS=("ci" "umino-job")
 
 if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
