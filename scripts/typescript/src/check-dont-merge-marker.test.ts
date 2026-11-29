@@ -41,6 +41,17 @@ const markerToken = (): string => {
   return markerMatch[0];
 };
 
+const allowedScriptLine = (): string => {
+  const scriptLine = readFileSync(CHECK_SCRIPT, 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.startsWith('marker=') && line.endsWith("'"));
+  if (scriptLine === undefined) {
+    throw new Error('The check script does not define its marker.');
+  }
+  return scriptLine;
+};
+
 const writeFixtures = (directory: string, fixtures: Fixture[]): void => {
   for (const fixture of fixtures) {
     const filePath = path.join(directory, fixture.relativePath);
@@ -52,6 +63,7 @@ const writeFixtures = (directory: string, fixtures: Fixture[]): void => {
 
 describe('marker check script', () => {
   const marker = markerToken();
+  const allowedScriptMarkerLine = allowedScriptLine();
   const allowedProjectLine = `- name: Check for ${marker}`;
   const allowedCommitLintLine = `-exec grep -Hn '${marker}' {} \\;)`;
 
@@ -91,6 +103,38 @@ describe('marker check script', () => {
         },
       ],
       expectedStatus: 0,
+    },
+    {
+      name: 'accepts the marker definition in the check script',
+      fixtures: [
+        {
+          relativePath: 'scripts/check-dont-merge-marker.sh',
+          content: `${allowedScriptMarkerLine}\n`,
+        },
+      ],
+      expectedStatus: 0,
+    },
+    {
+      name: 'reports the marker definition in another script',
+      fixtures: [
+        {
+          relativePath: 'scripts/other-check.sh',
+          content: `${allowedScriptMarkerLine}\n`,
+        },
+      ],
+      expectedStatus: 1,
+      expectedOutputPath: 'scripts/other-check.sh',
+    },
+    {
+      name: 'reports an extra marker line in the check script',
+      fixtures: [
+        {
+          relativePath: 'scripts/check-dont-merge-marker.sh',
+          content: `${allowedScriptMarkerLine}\necho ${marker}\n`,
+        },
+      ],
+      expectedStatus: 1,
+      expectedOutputPath: 'scripts/check-dont-merge-marker.sh',
     },
     {
       name: 'reports an extra marker line in the project workflow',
