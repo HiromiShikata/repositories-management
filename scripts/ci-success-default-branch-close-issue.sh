@@ -45,4 +45,9 @@ if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
   gh issue close "$EXISTING_ISSUE_NUMBER" \
     --repo "$REPOSITORY" \
     --reason completed
+  CURRENT_HEAD_SHA=$(gh api "repos/$REPOSITORY/commits/$HEAD_BRANCH" --jq .sha)
+  if [ "$CURRENT_HEAD_SHA" != "$HEAD_SHA" ]; then
+    gh issue reopen "$EXISTING_ISSUE_NUMBER" --repo "$REPOSITORY"
+    echo "Notice reopened because the default-branch head moved during close: ${HEAD_SHA} -> ${CURRENT_HEAD_SHA}."
+  fi
 fi
