@@ -54,7 +54,6 @@ jobs:
           REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
-            ".github/workflows/commit-lint.yml"
             ".github/workflows/configs/commitlint.config.cjs"
             "scripts/reject-bare-issue-number-references.sh"
             "scripts/check-pull-request-linked-issues-runner.sh"
@@ -65,7 +64,6 @@ jobs:
             "scripts/pull-request-commit-lint.sh"
             "scripts/add-url-item-to-project-board.sh"
             ".github/workflows/api-created_issue_pr.yml"
-            ".github/workflows/secret-scan.yml"
             ".github/workflows/ci-failure-issue-creator.yml"
             "scripts/ci-fetch-check-run-details.sh"
             "scripts/ci-failure-default-branch-upsert-issue.sh"
@@ -77,6 +75,8 @@ jobs:
             ".prettierignore"
             )
           FILES_TO_REMOVE=(
+            ".github/workflows/commit-lint.yml"
+            ".github/workflows/secret-scan.yml"
             ".github/workflows/create-pr.yml"
             "scripts/enable-auto-merge-error-handler.sh"
             "scripts/enable-auto-merge-error-handler.test.ts"
