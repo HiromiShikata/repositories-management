@@ -642,6 +642,49 @@ describe('umino-project.yml workflow', () => {
     );
   });
 
+  describe('Fail when a pull request check failed step condition', () => {
+    const pullRequestCheckGateIfCondition = extractParsedWorkflowIfExpressionText(
+      workflowContent,
+      { kind: 'step', name: 'Fail when a pull request check failed' },
+    );
+    const baseSimulatedEvent: SimulatedGithubEvent = {
+      eventName: 'pull_request',
+      issueState: null,
+      pullRequestState: 'open',
+      action: 'synchronize',
+      repository: 'HiromiShikata/some-repo',
+      actor: 'HiromiShikata',
+      pullRequestAuthorLogin: 'HiromiShikata',
+    };
+
+    test('runs for a pull_request event when repository CI variable is unset', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, pullRequestChecksInRepositoryCi: undefined },
+      );
+
+      expect(conditionResult).toBe(true);
+    });
+
+    test('skips for a pull_request event when repository CI variable is true', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, pullRequestChecksInRepositoryCi: 'true' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('skips for an issues event', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, eventName: 'issues' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+  });
+
 
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractParsedWorkflowIfExpressionText(
