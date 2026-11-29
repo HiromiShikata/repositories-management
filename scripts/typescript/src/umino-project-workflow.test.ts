@@ -685,6 +685,68 @@ describe('umino-project.yml workflow', () => {
     });
   });
 
+  describe('gitleaks step conditions', () => {
+    const gitleaksStepNames = [
+      'Download and verify gitleaks binary',
+      'Run gitleaks on PR commits',
+    ];
+    const pullRequestActions = ['opened', 'reopened', 'edited', 'synchronize'];
+
+    test.each(gitleaksStepNames.flatMap((stepName) =>
+      pullRequestActions.flatMap((action) =>
+        [undefined, 'false'].map((pullRequestChecksInRepositoryCi) => ({
+          stepName,
+          action,
+          pullRequestChecksInRepositoryCi,
+        })),
+      ),
+    ))(
+      '$stepName runs on pull_request $action when repository CI variable is $pullRequestChecksInRepositoryCi',
+      ({ stepName, action, pullRequestChecksInRepositoryCi }) => {
+        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
+          kind: 'step',
+          name: stepName,
+        });
+
+        expect(
+          evaluateIfConditionForSimulatedEvent(condition, {
+            eventName: 'pull_request',
+            issueState: null,
+            pullRequestState: 'open',
+            action,
+            repository: 'HiromiShikata/some-repo',
+            actor: 'HiromiShikata',
+            pullRequestAuthorLogin: 'HiromiShikata',
+            pullRequestChecksInRepositoryCi,
+          }),
+        ).toBe(true);
+      },
+    );
+
+    test.each(gitleaksStepNames)(
+      '%s skips when repository CI variable is true',
+      (stepName) => {
+        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
+          kind: 'step',
+          name: stepName,
+        });
+
+        expect(
+          evaluateIfConditionForSimulatedEvent(condition, {
+            eventName: 'pull_request',
+            issueState: null,
+            pullRequestState: 'open',
+            action: 'edited',
+            repository: 'HiromiShikata/some-repo',
+            actor: 'HiromiShikata',
+            pullRequestAuthorLogin: 'HiromiShikata',
+            pullRequestChecksInRepositoryCi: 'true',
+          }),
+        ).toBe(false);
+      },
+    );
+  });
+
 
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractParsedWorkflowIfExpressionText(
