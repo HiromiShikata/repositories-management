@@ -212,9 +212,7 @@ jobs:
         id: dont-merge
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        run: |
-          result=$(find . -type f ! -path './.github/workflows/umino-project.yml' ! -path './.github/workflows/commit-lint.yml' ! -name '*.snap' -exec grep -Hn 'DONTMERGE' {} \;)
-          if [[ ! -z "$result" ]]; then echo "$result"; exit 1; fi
+        run: bash scripts/check-dont-merge-marker.sh .
       - uses: nearform-actions/github-action-check-linked-issues@da25b46705a9da660023ab77cb0e5672a65e2910 # v1.9.0
         id: nearform-linked-issues
         if: false
