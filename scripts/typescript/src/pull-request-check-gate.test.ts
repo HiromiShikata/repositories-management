@@ -15,6 +15,7 @@ const checkIds = [
   'gitleaks-run',
   'linked-issues-checkout',
   'linked-issues',
+  'dont-merge',
 ] as const;
 
 const outcomeEnvironmentName = (checkId: string): string =>
@@ -81,6 +82,17 @@ describe('pull-request-check-gate.sh', () => {
       ),
       expectedStatus: 1,
       expectedOutput: 'Pull request check failed: commit-lint-checkout',
+    },
+    {
+      name: 'fails when dont-merge outcome is unset',
+      outcomes: Object.fromEntries(
+        checkIds.map((checkId) => [
+          checkId,
+          checkId === 'dont-merge' ? undefined : 'success',
+        ]),
+      ),
+      expectedStatus: 1,
+      expectedOutput: 'Pull request check failed: dont-merge',
     },
   ])('$name', ({ outcomes, expectedStatus, expectedOutput }) => {
     const result = runGateScript(outcomes);
