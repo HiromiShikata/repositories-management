@@ -412,6 +412,32 @@ describe('umino-project.yml workflow', () => {
       },
     );
 
+    test.each([
+      ['opened', 'HiromiShikata/umino-corporait-operation', false],
+      ['opened', 'HiromiShikata/secretary', false],
+      ['opened', 'HiromiShikata/hashigoya-project', false],
+      ['opened', 'HiromiShikata/personal-task', false],
+      ['opened', 'HiromiShikata/gaccount-control-gas', false],
+      ['reopened', 'HiromiShikata/umino-corporait-operation', true],
+      ['reopened', 'HiromiShikata/secretary', true],
+      ['reopened', 'HiromiShikata/hashigoya-project', true],
+      ['reopened', 'HiromiShikata/personal-task', true],
+      ['reopened', 'HiromiShikata/gaccount-control-gas', true],
+      ['opened', 'HiromiShikata/some-repo', true],
+      ['reopened', 'HiromiShikata/some-repo', true],
+    ])('issues %s in %s evaluates to %s', (action, repository, expected) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, {
+          ...baseSimulatedEvent,
+          eventName: 'issues',
+          issueState: 'open',
+          pullRequestState: null,
+          action,
+          repository,
+        }),
+      ).toBe(expected);
+    });
+
     const variableIndependenceCases: {
       name: string;
       event: SimulatedGithubEvent;

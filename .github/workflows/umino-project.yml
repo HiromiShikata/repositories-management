@@ -41,7 +41,13 @@ jobs:
        github.actor != 'app/dependabot' &&
        github.event.action != 'labeled' &&
        github.event_name == 'issues' &&
-       (github.event.action == 'opened' || github.event.action == 'reopened'))
+       (github.event.action == 'reopened' ||
+        (github.event.action == 'opened' &&
+         github.repository != 'HiromiShikata/umino-corporait-operation' &&
+         github.repository != 'HiromiShikata/secretary' &&
+         github.repository != 'HiromiShikata/hashigoya-project' &&
+         github.repository != 'HiromiShikata/personal-task' &&
+         github.repository != 'HiromiShikata/gaccount-control-gas')))
     runs-on: ubuntu-slim
     permissions:
       contents: read
