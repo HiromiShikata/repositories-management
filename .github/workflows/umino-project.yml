@@ -57,6 +57,8 @@ jobs:
           egress-policy: audit
       - name: Generate hs-bot-gh-ap installation token
         id: app-token
+        if: >-
+          github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot'
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
