@@ -1,56 +1,47 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
 
 const workflowContent = fs.readFileSync(
   path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
   'utf8',
 );
-
-const extractStepIfExpression = (stepName: string): string => {
-  const start = workflowContent.indexOf(`- name: ${stepName}`);
-  if (start < 0) throw new Error(`step was not found: ${stepName}`);
-  const end = workflowContent.indexOf('- name:', start + 1);
-  const block = workflowContent.slice(start, end < 0 ? undefined : end);
-  const lines = block.split('\n');
-  const ifLineIndex = lines.findIndex((line) => /^\s*if:\s*/.test(line));
-  if (ifLineIndex < 0) throw new Error(`if was not found: ${stepName}`);
-  const firstLine = lines[ifLineIndex].replace(/^\s*if:\s*/, '').trim();
-  const continuation = lines
-    .slice(ifLineIndex + 1)
-    .filter((line) => line.trim() !== '' && line.length - line.trimStart().length > 8)
-    .map((line) => line.trim());
-  return [firstLine, ...continuation]
-    .filter((part) => !/^[>|][-+]?$/.test(part))
-    .join(' ');
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const workflow: unknown = yaml.load(workflowContent);
+const extractStepIf = (stepName: string): string => {
+  if (!isRecord(workflow) || !isRecord(workflow.jobs) || !isRecord(workflow.jobs['umino-job'])) {
+    throw new Error('umino-job was not found');
+  }
+  const stepsValue = workflow.jobs['umino-job'].steps;
+  if (!Array.isArray(stepsValue)) throw new Error('umino-job steps were not found');
+  const steps: unknown[] = stepsValue;
+  const step = steps.find((candidate) => isRecord(candidate) && candidate.name === stepName);
+  if (!isRecord(step) || typeof step.if !== 'string') throw new Error(`step ${stepName} condition was not found`);
+  return step.if;
 };
 
-const evaluateGitleaksCondition = (action: string, variable: string): boolean => {
-  const expression = extractStepIfExpression('Run gitleaks on PR commits')
+type SimulatedPullRequestRun = { action: string; pullRequestChecksInRepositoryCi: string | undefined };
+const doesStepRun = (condition: string, run: SimulatedPullRequestRun): boolean => {
+  const expression = condition
     .replace(/github\.event_name/g, JSON.stringify('pull_request'))
-    .replace(/github\.event\.action/g, JSON.stringify(action))
-    .replace(
-      /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
-      JSON.stringify(variable),
-    )
-    .replace(/always\(\)/g, 'true');
+    .replace(/github\.event\.action/g, JSON.stringify(run.action))
+    .replace(/vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g, JSON.stringify(run.pullRequestChecksInRepositoryCi ?? ''));
   const result: unknown = eval(expression);
-  if (typeof result !== 'boolean') throw new Error('expected boolean result');
+  if (typeof result !== 'boolean') throw new Error(`expected boolean for ${expression}`);
   return result;
 };
 
-describe('Run gitleaks on PR commits step', () => {
-  test.each(['opened', 'reopened', 'synchronize'])(
-    'runs for pull_request %s when repository CI is not enabled',
-    (action) => {
-      expect(evaluateGitleaksCondition(action, 'false')).toBe(true);
+describe('gitleaks steps with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
+  const stepNames = ['Download and verify gitleaks binary', 'Run gitleaks on PR commits'];
+  const actions = ['opened', 'reopened', 'edited', 'synchronize'];
+  test.each(stepNames.flatMap((stepName) => actions.flatMap((action) => [undefined, 'false'].map((value) => ({ stepName, action, value })))))(
+    '$stepName runs on pull_request $action when repository CI variable is $value',
+    ({ stepName, action, value }) => {
+      expect(doesStepRun(extractStepIf(stepName), { action, pullRequestChecksInRepositoryCi: value })).toBe(true);
     },
   );
-
-  test('runs for an edited pull request', () => {
-    expect(evaluateGitleaksCondition('edited', 'false')).toBe(true);
-  });
-
-  test('skips when repository CI is enabled', () => {
-    expect(evaluateGitleaksCondition('opened', 'true')).toBe(false);
+  test.each(stepNames)('%s skips when repository CI variable is true', (stepName) => {
+    expect(doesStepRun(extractStepIf(stepName), { action: 'edited', pullRequestChecksInRepositoryCi: 'true' })).toBe(false);
   });
 });

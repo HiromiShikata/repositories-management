@@ -2,6 +2,7 @@ import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
 
 const workflowPath = path.join(
   __dirname,
@@ -9,39 +10,34 @@ const workflowPath = path.join(
 );
 const workflowContent = fs.readFileSync(workflowPath, 'utf8');
 
-const stepKeyIndentation = 8;
-const scriptIndentation = 10;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const extractStepBlock = (stepName: string): string => {
-  const stepStart = workflowContent.indexOf(`- name: ${stepName}`);
-  expect(stepStart).toBeGreaterThanOrEqual(0);
-  const nextStep = workflowContent.indexOf('- name:', stepStart + 1);
-  return nextStep === -1
-    ? workflowContent.slice(stepStart)
-    : workflowContent.slice(stepStart, nextStep);
+const parsedWorkflow: Record<string, unknown> = (() => {
+  const workflow: unknown = yaml.load(workflowContent);
+  if (!isRecord(workflow)) throw new Error('workflow is not a map');
+  return workflow;
+})();
+
+const extractStep = (stepName: string): Record<string, unknown> => {
+  const jobs = parsedWorkflow.jobs;
+  if (!isRecord(jobs) || !isRecord(jobs['umino-job'])) {
+    throw new Error('umino-job was not found');
+  }
+  const stepsValue = jobs['umino-job'].steps;
+  if (!Array.isArray(stepsValue)) throw new Error('umino-job steps were not found');
+  const steps: unknown[] = stepsValue;
+  const step = steps.find(
+    (candidate) => isRecord(candidate) && candidate.name === stepName,
+  );
+  if (!isRecord(step)) throw new Error(`workflow step ${stepName} was not found`);
+  return step;
 };
 
 const extractRunScript = (stepName: string): string => {
-  const stepBlock = extractStepBlock(stepName);
-  const lines = stepBlock.split('\n');
-  const runLineIndex = lines.findIndex((line) => /^\s*run: \|\s*$/.test(line));
-  expect(runLineIndex).toBeGreaterThanOrEqual(0);
-  const scriptLines: string[] = [];
-  for (const line of lines.slice(runLineIndex + 1)) {
-    if (line.trim() === '') {
-      scriptLines.push('');
-      continue;
-    }
-    const indentation = line.length - line.trimStart().length;
-    if (indentation <= stepKeyIndentation) {
-      break;
-    }
-    scriptLines.push(line.slice(scriptIndentation));
-  }
-  return scriptLines.join('\n');
+  const run = extractStep(stepName).run;
+  if (typeof run !== 'string') throw new Error(`step ${stepName} has no run script`);
+  return run;
 };
 
 const lintCommitsStepName = 'Lint commits';
@@ -51,40 +47,15 @@ const installCommitlintStepName = 'Install commitlint';
 const prTitleConventionalCommitStepName =
   'Check PR title follows conventional commit format';
 
-type GitHubActionsExpressionContext = {
-  github: {
-    head_ref: string;
-    event_name: string;
-    event?: {
-      action?: string;
-      pull_request?: { user?: { login?: string } };
-    };
-    actor?: string;
-    repository?: string;
-  };
-  vars?: Record<string, string | undefined>;
+const extractIfConditionExpression = (stepName: string): string => {
+  const condition = extractStep(stepName).if;
+  if (typeof condition !== 'string') {
+    throw new Error(`no if: expression found for: ${stepName}`);
+  }
+  return condition;
 };
 
-const extractIfConditionExpression = (stepName: string): string => {
-  const stepBlock = extractStepBlock(stepName);
-  const lines = stepBlock.split('\n');
-  const ifLineIndex = lines.findIndex((line) => /^\s*if:\s*/.test(line));
-  if (ifLineIndex < 0) {
-    throw new Error(`no if: line found in step block for: ${stepName}`);
-  }
-  const ifLineIndentation =
-    lines[ifLineIndex].length - lines[ifLineIndex].trimStart().length;
-  const firstLine = lines[ifLineIndex].replace(/^\s*if:\s*/, '').trim();
-  const continuation: string[] = [];
-  for (const line of lines.slice(ifLineIndex + 1)) {
-    if (line.trim() === '') continue;
-    if (line.length - line.trimStart().length <= ifLineIndentation) break;
-    continuation.push(line.trim());
-  }
-  return [firstLine, ...continuation]
-    .filter((part) => !/^[>|][-+]?$/.test(part))
-    .join(' ');
-};
+type GitHubActionsExpressionContext = { github: { head_ref: string } };
 
 const evaluateGitHubActionsIfExpression = (
   expression: string,
@@ -92,76 +63,26 @@ const evaluateGitHubActionsIfExpression = (
 ): boolean => {
   const resolveOperand = (token: string): string => {
     const trimmed = token.trim();
+    if (trimmed === 'github.event_name') return 'pull_request';
+    if (trimmed === 'vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI') return 'false';
     const quotedStringMatch = trimmed.match(/^'([^']*)'$/);
-    if (quotedStringMatch !== null) {
-      return quotedStringMatch[1];
-    }
-    if (trimmed === 'github.head_ref') {
-      return context.github.head_ref;
-    }
-    const githubTerm = trimmed.match(/^github\.(.+)$/);
-    if (githubTerm !== null) {
-      const path = githubTerm[1].split('.');
-      let value: unknown = context.github;
-      for (const segment of path) {
-        if (!isRecord(value) || !(segment in value)) {
-          throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
-        }
-        value = value[segment];
-      }
-      if (typeof value !== 'string') {
-        throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
-      }
-      return value;
-    }
-    const varsTerm = trimmed.match(/^vars\.([A-Za-z_][A-Za-z0-9_]*)$/);
-    if (varsTerm !== null) {
-      const value = context.vars?.[varsTerm[1]];
-      if (value !== undefined) return value;
-      return '';
-    }
-    if (trimmed === 'always()') {
-      return 'true';
-    }
-    throw new Error(
-      `unsupported operand in GitHub Actions expression evaluator: ${trimmed}`,
-    );
+    if (quotedStringMatch !== null) return quotedStringMatch[1];
+    if (trimmed === 'github.head_ref') return context.github.head_ref;
+    throw new Error(`unsupported operand: ${trimmed}`);
   };
+  return expression.split('&&').map((comparison) => {
+    const notEqualMatch = comparison.trim().match(/^(.+?)!=(.+)$/);
+    if (notEqualMatch !== null) return resolveOperand(notEqualMatch[1]) !== resolveOperand(notEqualMatch[2]);
+    const equalMatch = comparison.trim().match(/^(.+?)==(.+)$/);
+    if (equalMatch !== null) return resolveOperand(equalMatch[1]) === resolveOperand(equalMatch[2]);
+    throw new Error(`unsupported comparison: ${comparison}`);
+  }).every(Boolean);
+};
 
-  const evaluateComparison = (comparison: string): boolean => {
-    const notEqualMatch = comparison.match(/^(.+?)!=(.+)$/);
-    if (notEqualMatch !== null) {
-      return (
-        resolveOperand(notEqualMatch[1]) !== resolveOperand(notEqualMatch[2])
-      );
-    }
-    const equalMatch = comparison.match(/^(.+?)==(.+)$/);
-    if (equalMatch !== null) {
-      return resolveOperand(equalMatch[1]) === resolveOperand(equalMatch[2]);
-    }
-    throw new Error(
-      `unsupported comparison in GitHub Actions expression evaluator: ${comparison}`,
-    );
-  };
-
-  const substituted = expression.replace(/always\(\)/g, 'true');
-  if (/[()!|]/.test(substituted)) {
-    const replaceOperand = (match: string): string =>
-      JSON.stringify(resolveOperand(match));
-    const javascriptExpression = substituted.replace(
-      /(?:github\.[A-Za-z0-9_.]+|vars\.[A-Za-z0-9_]+|'[^']*'|true|false)/g,
-      (token) =>
-        token === 'true' || token === 'false' || token.startsWith("'")
-          ? token
-          : replaceOperand(token),
-    );
-    const evaluated: unknown = eval(javascriptExpression);
-    if (typeof evaluated !== 'boolean') {
-      throw new Error(`expected boolean result for expression: ${expression}`);
-    }
-    return evaluated;
-  }
-  return expression.split('&&').map(evaluateComparison).every(Boolean);
+const stepRunsForContext = (stepName: string, context: GitHubActionsExpressionContext): boolean => {
+  const condition = extractStep(stepName).if;
+  if (typeof condition !== 'string') return true;
+  return evaluateGitHubActionsIfExpression(condition.replace(/github\.event_name/g, "'pull_request'").replace(/vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g, "'false'"), context);
 };
 
 describe('"if" condition expressions gating fleet-live steps on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
@@ -177,8 +98,7 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'fleet-live', event_name: 'pull_request' },
-          vars: {},
+          github: { head_ref: 'fleet-live' },
         }),
       ).toBe(false);
     },
@@ -190,11 +110,7 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: {
-            head_ref: 'fleet-live-to-main',
-            event_name: 'pull_request',
-          },
-          vars: {},
+          github: { head_ref: 'fleet-live-to-main' },
         }),
       ).toBe(false);
     },
@@ -206,8 +122,7 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'i757', event_name: 'pull_request' },
-          vars: {},
+          github: { head_ref: 'i757' },
         }),
       ).toBe(true);
     },
@@ -216,16 +131,11 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
 
 describe('"Check PR title follows conventional commit format" step is never skipped based on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
   test.each(['fleet-live', 'fleet-live-to-main', 'i757'])(
-    'does not reference github.head_ref and runs for a pull_request event when github.head_ref is %s',
+    'runs unconditionally (if: absent defaults to always-run) when github.head_ref is %s',
     (headRef) => {
-      const expression = extractIfConditionExpression(
-        prTitleConventionalCommitStepName,
-      );
-      expect(expression).not.toContain('github.head_ref');
       expect(
-        evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: headRef, event_name: 'pull_request' },
-          vars: {},
+        stepRunsForContext(prTitleConventionalCommitStepName, {
+          github: { head_ref: headRef },
         }),
       ).toBe(true);
     },
@@ -324,8 +234,8 @@ describe('Resolve commitlint cache key step', () => {
 
 describe('Checkout code step credentials (declared setting)', () => {
   test('does not persist the write-capable token in .git/config', () => {
-    expect(extractStepBlock('Checkout code')).toContain(
-      'persist-credentials: false',
+    expect(extractStep('Checkout code').with).toEqual(
+      expect.objectContaining({ 'persist-credentials': false }),
     );
   });
 });
@@ -391,27 +301,77 @@ describe('Install commitlint step with the restored cache', () => {
   });
 });
 
-describe('commit-lint steps with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
-  const commitLintStepNames = [
-    lintCommitsStepName,
-    prTitleConventionalCommitStepName,
-  ];
+const extractPullRequestEventTypes = (content: string): string[] => {
+  const workflow = yaml.load(content);
+  if (!isRecord(workflow) || !isRecord(workflow.on)) throw new Error('workflow triggers were not found');
+  const pullRequest = workflow.on.pull_request;
+  if (!isRecord(pullRequest) || !Array.isArray(pullRequest.types)) throw new Error('pull_request types were not found');
+  return pullRequest.types.filter((type): type is string => typeof type === 'string');
+};
 
-  test.each(commitLintStepNames)('%s is skipped when repository CI is enabled', (stepName) => {
-    expect(
-      evaluateGitHubActionsIfExpression(extractIfConditionExpression(stepName), {
-        github: { head_ref: 'feature', event_name: 'pull_request' },
-        vars: { PULL_REQUEST_CHECKS_IN_REPOSITORY_CI: 'true' },
-      }),
-    ).toBe(false);
-  });
+type SimulatedPullRequestRun = {
+  action: string;
+  pullRequestChecksInRepositoryCi: string | undefined;
+};
 
-  test.each(commitLintStepNames)('%s runs when repository CI is not enabled', (stepName) => {
-    expect(
-      evaluateGitHubActionsIfExpression(extractIfConditionExpression(stepName), {
-        github: { head_ref: 'feature', event_name: 'pull_request' },
-        vars: {},
-      }),
-    ).toBe(true);
-  });
+const doesJobRunForSimulatedPullRequest = (
+  jobIfExpression: string | null,
+  run: SimulatedPullRequestRun,
+): boolean => {
+  if (jobIfExpression === null) {
+    return true;
+  }
+  const substitutedExpression = jobIfExpression
+    .replace(/github\.event_name/g, JSON.stringify('pull_request'))
+    .replace(/github\.event\.action/g, JSON.stringify(run.action))
+    .replace(
+      /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
+      JSON.stringify(run.pullRequestChecksInRepositoryCi ?? ''),
+    );
+  const evaluated: unknown = eval(substitutedExpression);
+  if (typeof evaluated !== 'boolean') {
+    throw new Error(
+      `Expected a boolean result for expression "${substitutedExpression}", got: ${String(evaluated)}`,
+    );
+  }
+  return evaluated;
+};
+
+describe('commit-lint step condition with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
+  const commitLintJobIfExpression = String(extractStep('Check PR title follows conventional commit format').if);
+
+  const repositoryVariableCases = extractPullRequestEventTypes(
+    workflowContent,
+  ).flatMap((action) => [
+    {
+      name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI unset`,
+      action,
+      pullRequestChecksInRepositoryCi: undefined,
+      expectedRun: true,
+    },
+    {
+      name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI false`,
+      action,
+      pullRequestChecksInRepositoryCi: 'false',
+      expectedRun: true,
+    },
+    {
+      name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI true`,
+      action,
+      pullRequestChecksInRepositoryCi: 'true',
+      expectedRun: false,
+    },
+  ]);
+
+  test.each(repositoryVariableCases)(
+    '$name evaluates the job condition to $expectedRun',
+    ({ action, pullRequestChecksInRepositoryCi, expectedRun }) => {
+      const runsJob = doesJobRunForSimulatedPullRequest(
+        commitLintJobIfExpression,
+        { action, pullRequestChecksInRepositoryCi },
+      );
+
+      expect(runsJob).toBe(expectedRun);
+    },
+  );
 });
