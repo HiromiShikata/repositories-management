@@ -389,10 +389,15 @@ const prTitleConventionalCommitStepName =
 type GitHubActionsExpressionContext = {
   github: {
     head_ref: string;
+    event_name?: string;
+    event?: {
+      action?: string;
+      pull_request?: { user?: { login?: string } };
+    };
+    actor?: string;
+    repository?: string;
   };
-  vars?: {
-    PULL_REQUEST_CHECKS_IN_REPOSITORY_CI: string;
-  };
+  vars?: Record<string, string | undefined>;
 };
 
 const extractIfConditionExpression = (stepName: string): string => {
@@ -425,8 +430,29 @@ const evaluateGitHubActionsIfExpression = (
     if (trimmed === 'github.head_ref') {
       return context.github.head_ref;
     }
-    if (trimmed === 'vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI') {
-      return context.vars?.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI ?? '';
+    const githubTerm = trimmed.match(/^github\.(.+)$/);
+    if (githubTerm !== null) {
+      const path = githubTerm[1].split('.');
+      let value: unknown = context.github;
+      for (const segment of path) {
+        if (typeof value !== 'object' || value === null || !(segment in value)) {
+          throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
+        }
+        value = (value as Record<string, unknown>)[segment];
+      }
+      if (typeof value !== 'string') {
+        throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
+      }
+      return value;
+    }
+    const varsTerm = trimmed.match(/^vars\.([A-Za-z_][A-Za-z0-9_]*)$/);
+    if (varsTerm !== null) {
+      const value = context.vars?.[varsTerm[1]];
+      if (value !== undefined) return value;
+      throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
+    }
+    if (trimmed === 'always()') {
+      return 'true';
     }
     throw new Error(
       `unsupported operand in GitHub Actions expression evaluator: ${trimmed}`,
@@ -449,10 +475,24 @@ const evaluateGitHubActionsIfExpression = (
     );
   };
 
-  return expression
-    .split('&&')
-    .map(evaluateComparison)
-    .every((result) => result === true);
+  const substituted = expression.replace(/always\(\)/g, 'true');
+  if (/[()!|]/.test(substituted)) {
+    const replaceOperand = (match: string): string =>
+      JSON.stringify(resolveOperand(match));
+    const javascriptExpression = substituted.replace(
+      /(?:github\.[A-Za-z0-9_.]+|vars\.[A-Za-z0-9_]+|'[^']*'|true|false)/g,
+      (token) =>
+        token === 'true' || token === 'false' || token.startsWith("'")
+          ? token
+          : replaceOperand(token),
+    );
+    const evaluated: unknown = eval(javascriptExpression);
+    if (typeof evaluated !== 'boolean') {
+      throw new Error(`expected boolean result for expression: ${expression}`);
+    }
+    return evaluated;
+  }
+  return expression.split('&&').map(evaluateComparison).every(Boolean);
 };
 
 const stepRunsForContext = (

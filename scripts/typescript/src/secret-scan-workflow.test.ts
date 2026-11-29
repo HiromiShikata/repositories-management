@@ -26,11 +26,13 @@ const extractStepIfExpression = (stepName: string): string => {
 
 const evaluateGitleaksCondition = (action: string, variable: string): boolean => {
   const expression = extractStepIfExpression('Run gitleaks on PR commits')
+    .replace(/github\.event_name/g, JSON.stringify('pull_request'))
     .replace(/github\.event\.action/g, JSON.stringify(action))
     .replace(
       /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
       JSON.stringify(variable),
-    );
+    )
+    .replace(/always\(\)/g, 'true');
   const result: unknown = eval(expression);
   if (typeof result !== 'boolean') throw new Error('expected boolean result');
   return result;

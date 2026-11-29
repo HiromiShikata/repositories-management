@@ -163,10 +163,17 @@ const extractIfConditionText = (stepBlock: string): string =>
 
 const extractIfExpressionText = (ifConditionText: string): string => {
   const lines = ifConditionText.split('\n');
-  const expressionLines = lines
-    .slice(1)
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
+  const ifIndent = lines[0].length - lines[0].trimStart().length;
+  const expressionLines: string[] = [];
+  for (const line of lines.slice(1)) {
+    if (line.trim() === '') continue;
+    if (/^(run|uses|with|env|name|id|continue-on-error|timeout-minutes):/.test(line.trim())) {
+      break;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (indent <= ifIndent) break;
+    expressionLines.push(line.trim());
+  }
   return expressionLines.join(' ');
 };
 
@@ -201,7 +208,8 @@ const substituteGithubEventIdentifiers = (
     .replace(
       /vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g,
       JSON.stringify(event.pullRequestChecksInRepositoryCi ?? ''),
-    );
+    )
+    .replace(/always\(\)/g, 'true');
 
 const isBooleanValue = (value: unknown): value is boolean =>
   typeof value === 'boolean';
@@ -364,7 +372,7 @@ describe('umino-project.yml workflow', () => {
       },
     ];
 
-    test('runs only for issue opened/reopened and pull request opened events', () => {
+    test('runs for issue opened/reopened and pull request opened, reopened, edited, and synchronize events only', () => {
       const actualResults = eventGatingCases.map((testCase) => ({
         name: testCase.name,
         result: evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, {
