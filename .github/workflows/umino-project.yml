@@ -48,7 +48,7 @@ jobs:
       issues: read
       pull-requests: read
     concurrency:
-      group: umino-job-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      group: umino-job-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.ref, github.event.action) || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     timeout-minutes: 7
     steps:
@@ -203,28 +203,10 @@ jobs:
         id: commit-lint-node
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
-        continue-on-error: true
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      - name: Check for DONTMERGE
-        id: dont-merge
-        if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
-        continue-on-error: true
-        run: |
-          result=$(find . \
-            -type f \
-            ! -path './.github/workflows/umino-project.yml' \
-            ! -path './.github/workflows/commit-lint.yml' \
-            ! -name '*.snap' \
-            -exec grep -Hn 'DONTMERGE' {} \;)
-          if [[ ! -z "$result" ]]; then
-            echo "$result"
-            exit 1
-          fi
       - uses: nearform-actions/github-action-check-linked-issues@da25b46705a9da660023ab77cb0e5672a65e2910 # v1.9.0
         id: nearform-linked-issues
         if: false
-        continue-on-error: true
         with:
           exclude-branches: 'release/**, dependabot/**, project-common/**'
           loose-matching: true
@@ -267,7 +249,6 @@ jobs:
         id: commitlint-cache-key
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
-        continue-on-error: true
         run: |
           set -euo pipefail
           CLI_VERSION=$(npm view @commitlint/cli version)
@@ -281,7 +262,6 @@ jobs:
         id: commitlint-cache-restore
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
-        continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /tmp/commitlint-run
@@ -290,7 +270,6 @@ jobs:
         id: commitlint-install
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
-        continue-on-error: true
         env:
           CLI_VERSION: ${{ steps.commitlint-cache-key.outputs.cli-version }}
           CONFIG_VERSION: ${{ steps.commitlint-cache-key.outputs.config-version }}
@@ -352,7 +331,6 @@ jobs:
         id: linked-issues-app-token
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && (github.event.action == 'edited' || github.event.action == 'synchronize' || github.event.action == 'reopened') && github.repository != 'HiromiShikata/test-repository' && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'app/dependabot'
-        continue-on-error: true
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
@@ -373,7 +351,6 @@ jobs:
         id: linked-issues-node
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && (github.event.action == 'edited' || github.event.action == 'synchronize' || github.event.action == 'reopened') && github.repository != 'HiromiShikata/test-repository' && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'app/dependabot'
-        continue-on-error: true
         with:
           node-version: 24
       - name: Check linked issues in pull request description
@@ -390,7 +367,6 @@ jobs:
         if: >-
           always() && github.event_name == 'pull_request'
         env:
-          DONT_MERGE_OUTCOME: ${{ steps.dont-merge.outcome }}
           BARE_ISSUE_OUTCOME: ${{ steps.bare-issue.outcome }}
           COMMIT_LINT_CHECKOUT_OUTCOME: ${{ steps.commit-lint-checkout.outcome }}
           COMMIT_LINT_TITLE_OUTCOME: ${{ steps.commit-lint-title.outcome }}
@@ -401,7 +377,7 @@ jobs:
           LINKED_ISSUES_OUTCOME: ${{ steps.linked-issues.outcome }}
         run: |
           failed=0
-          for check in dont-merge bare-issue commit-lint-checkout commit-lint-title commit-lint-run gitleaks-download gitleaks-run linked-issues-checkout linked-issues; do
+          for check in bare-issue commit-lint-checkout commit-lint-title commit-lint-run gitleaks-download gitleaks-run linked-issues-checkout linked-issues; do
             variable=$(printf '%s' "$check" | tr '[:lower:]-' '[:upper:]_')_OUTCOME
             if [ "${!variable}" != "success" ] && [ "${!variable}" != "skipped" ]; then
               echo "Pull request check failed: $check"
