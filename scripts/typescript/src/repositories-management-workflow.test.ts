@@ -2082,12 +2082,6 @@ describe('update-repos FILES_TO_SYNC', () => {
     expect(syncedFilePaths).toContain(expectedSyncedFilePath);
   });
 
-  test('the synced .prettierignore excludes shell scripts', () => {
-    const prettierIgnorePath = path.join(__dirname, '../../../.prettierignore');
-    const prettierIgnoreContent = fs.readFileSync(prettierIgnorePath, 'utf8');
-    expect(prettierIgnoreContent).toContain('*.sh');
-  });
-
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);

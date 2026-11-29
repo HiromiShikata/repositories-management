@@ -490,7 +490,7 @@ describe('umino-project.yml workflow', () => {
         actor: 'HiromiShikata',
         repository: 'HiromiShikata/some-repo',
         pullRequestHeadRepository: 'OtherOwner/some-repo',
-        expected: true,
+        expected: false,
       },
       ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
         name: `pull_request event by ${actor}`,
@@ -654,14 +654,14 @@ describe('umino-project.yml workflow', () => {
       'linked-issues',
     ];
 
-    test.each(linkedIssuesStepIds)('%s runs for fork pull requests', (stepId) => {
+    test.each(linkedIssuesStepIds)('%s skips fork pull requests', (stepId) => {
       const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
       expect(
         evaluateIfConditionForSimulatedEvent(stepCondition, {
           ...baseSimulatedEvent,
           pullRequestHeadRepository: 'ForkOwner/some-repo',
         }),
-      ).toBe(true);
+      ).toBe(false);
     });
 
     test.each(['edited', 'synchronize', 'reopened'])(
@@ -872,7 +872,7 @@ describe('umino-project.yml workflow', () => {
         actor: 'HiromiShikata',
         repository: 'HiromiShikata/some-repo',
         pullRequestHeadRepository: 'OtherOwner/some-repo',
-        expected: true,
+        expected: false,
       },
       {
         name: 'reopened by an ordinary actor',
