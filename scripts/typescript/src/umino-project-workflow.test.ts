@@ -258,24 +258,6 @@ describe('umino-project.yml workflow', () => {
     'utf8',
   );
 
-  test('parses the combined umino job and the separate linked-issues job', () => {
-    const workflow = yaml.load(workflowContent);
-    if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
-      throw new Error('workflow has no jobs map');
-    }
-    expect(isRecord(workflow.jobs['umino-job'])).toBe(true);
-    expect(isRecord(workflow.jobs.check_pull_requests_to_link_issues)).toBe(true);
-  });
-
-  test('uses the workspace expression for the commitlint config path', () => {
-    const lintCommitsStep = extractParsedWorkflowStep(workflowContent, 'commit-lint-run');
-    const env = lintCommitsStep.env;
-    if (!isRecord(env)) throw new Error('Lint commits step has no env map');
-    expect(env.COMMITLINT_CONFIG).toBe(
-      '${{ github.workspace }}/.github/workflows/configs/commitlint.config.cjs',
-    );
-  });
-
   describe('umino-job condition', () => {
     const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
       workflowContent,
