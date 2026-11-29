@@ -1,0 +1,201 @@
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const scriptPath = path.join(
+  __dirname,
+  '../../../scripts/ci-success-default-branch-close-issue.sh',
+);
+
+const ghStubSource = `#!/usr/bin/env bash
+set -euo pipefail
+
+printf '%s\\n' "$(printf '%q ' "$@")" >> "$GH_CALL_LOG"
+case "\${1:-} \${2:-}" in
+  "issue list")
+    cat "$STUB_ISSUES_JSON"
+    ;;
+  "issue comment")
+    ;;
+  "issue close")
+    ;;
+  *)
+    printf 'unexpected gh invocation: %s\\n' "$*" >&2
+    exit 1
+    ;;
+esac
+`;
+
+type CloseIssueEnvironment = {
+  REPOSITORY?: string;
+  ISSUE_TITLE?: string;
+  RUN_URL?: string;
+};
+
+type StubIssue = {
+  number: number;
+  title: string;
+  author: { login: string };
+};
+
+const runCloseIssueScript = (
+  environment: CloseIssueEnvironment,
+  issues: StubIssue[] = [],
+): {
+  exitCode: number | null;
+  ghCallLog: string[];
+  stderr: string;
+} => {
+  const sandbox = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'ci-success-default-branch-close-issue-'),
+  );
+  try {
+    const stubDirectory = path.join(sandbox, 'bin');
+    fs.mkdirSync(stubDirectory);
+    const stubPath = path.join(stubDirectory, 'gh');
+    fs.writeFileSync(stubPath, ghStubSource);
+    fs.chmodSync(stubPath, 0o755);
+
+    const ghCallLogPath = path.join(sandbox, 'gh-calls.log');
+    const issuesPath = path.join(sandbox, 'issues.json');
+    fs.writeFileSync(ghCallLogPath, '');
+    fs.writeFileSync(issuesPath, JSON.stringify(issues));
+
+    const scriptEnv: Record<string, string> = {
+      PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
+      GH_TOKEN: 'stub-token',
+      GH_CALL_LOG: ghCallLogPath,
+      STUB_ISSUES_JSON: issuesPath,
+    };
+    for (const [name, value] of Object.entries(environment)) {
+      if (value !== undefined) {
+        scriptEnv[name] = value;
+      }
+    }
+
+    const outcome = spawnSync('bash', [scriptPath], {
+      encoding: 'utf8',
+      env: scriptEnv,
+    });
+
+    return {
+      exitCode: outcome.status,
+      ghCallLog: fs
+        .readFileSync(ghCallLogPath, 'utf8')
+        .split('\n')
+        .filter((line) => line.length > 0),
+      stderr: outcome.stderr ?? '',
+    };
+  } finally {
+    fs.rmSync(sandbox, { recursive: true });
+  }
+};
+
+describe('ci-success-default-branch-close-issue.sh', () => {
+  const REPOSITORY = 'HiromiShikata/test-repo';
+  const ISSUE_TITLE = '[CI] Default branch: CI CI failure';
+  const RUN_URL = 'https://github.com/HiromiShikata/test-repo/actions/runs/123';
+
+  test.each([
+    {
+      name: 'exact title authored by github-actions[bot]',
+      issues: [
+        {
+          number: 42,
+          title: ISSUE_TITLE,
+          author: { login: 'github-actions[bot]' },
+        },
+      ],
+      expectedIssueNumber: 42,
+    },
+    {
+      name: 'title prefix only',
+      issues: [
+        {
+          number: 43,
+          title: `${ISSUE_TITLE} extra`,
+          author: { login: 'github-actions[bot]' },
+        },
+      ],
+      expectedIssueNumber: undefined,
+    },
+    {
+      name: 'different workflow name',
+      issues: [
+        {
+          number: 44,
+          title: '[CI] Default branch: Other CI failure',
+          author: { login: 'github-actions[bot]' },
+        },
+      ],
+      expectedIssueNumber: undefined,
+    },
+    {
+      name: 'different case',
+      issues: [
+        {
+          number: 45,
+          title: ISSUE_TITLE.toLowerCase(),
+          author: { login: 'github-actions[bot]' },
+        },
+      ],
+      expectedIssueNumber: undefined,
+    },
+    {
+      name: 'exact title authored by another account',
+      issues: [
+        {
+          number: 46,
+          title: ISSUE_TITLE,
+          author: { login: 'someone-else' },
+        },
+      ],
+      expectedIssueNumber: undefined,
+    },
+  ])(
+    'closes only the matching open issue: $name',
+    ({ issues, expectedIssueNumber }) => {
+      const result = runCloseIssueScript(
+        { REPOSITORY, ISSUE_TITLE, RUN_URL },
+        issues,
+      );
+
+      expect(result.exitCode).toBe(0);
+      expect(result.ghCallLog[0]).toContain('issue list');
+      const commentCall = result.ghCallLog.find((call) =>
+        call.includes('issue comment'),
+      );
+      const closeCall = result.ghCallLog.find((call) =>
+        call.includes('issue close'),
+      );
+      if (expectedIssueNumber === undefined) {
+        expect(commentCall).toBeUndefined();
+        expect(closeCall).toBeUndefined();
+      } else {
+        expect(commentCall).toContain(String(expectedIssueNumber));
+        expect(commentCall).toContain(RUN_URL);
+        expect(closeCall).toContain(String(expectedIssueNumber));
+        expect(closeCall).toContain('--reason completed');
+      }
+    },
+  );
+
+  test('does nothing when no matching open issue exists', () => {
+    const result = runCloseIssueScript({ REPOSITORY, ISSUE_TITLE, RUN_URL });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.ghCallLog).toHaveLength(1);
+    expect(result.ghCallLog[0]).toContain('issue list');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue comment');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue close');
+  });
+
+  test('fails with a diagnostic when a required environment variable is missing', () => {
+    const result = runCloseIssueScript({ REPOSITORY, ISSUE_TITLE });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('RUN_URL environment variable is required');
+    expect(result.ghCallLog).toHaveLength(0);
+  });
+});
