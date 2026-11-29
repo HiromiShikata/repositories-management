@@ -21,7 +21,12 @@ case "\${1:-} \${2:-}" in
   "issue close")
     ;;
   "api "*)
-    printf '%s\n' "$STUB_CURRENT_HEAD_SHA"
+    head_read_count=$(cat "$STUB_HEAD_SHA_COUNTER")
+    head_read_index=$((head_read_count + 1))
+    printf '%s\n' "$head_read_index" > "$STUB_HEAD_SHA_COUNTER"
+    printf '%s\n' "$STUB_HEAD_SHAS" | sed -n "\${head_read_index}p"
+    ;;
+  "issue reopen")
     ;;
   *)
     printf 'unexpected gh invocation: %s\\n' "$*" >&2
@@ -36,7 +41,7 @@ type CloseIssueEnvironment = {
   RUN_URL?: string;
   HEAD_SHA?: string;
   HEAD_BRANCH?: string;
-  STUB_CURRENT_HEAD_SHA?: string;
+  STUB_HEAD_SHAS?: string;
 };
 
 type StubIssue = {
@@ -66,16 +71,20 @@ const runCloseIssueScript = (
 
     const ghCallLogPath = path.join(sandbox, 'gh-calls.log');
     const issuesPath = path.join(sandbox, 'issues.json');
+    const headShaCounterPath = path.join(sandbox, 'head-sha-counter.txt');
     fs.writeFileSync(ghCallLogPath, '');
     fs.writeFileSync(issuesPath, JSON.stringify(issues));
+    fs.writeFileSync(headShaCounterPath, '0');
 
     const scriptEnv: Record<string, string> = {
       PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
       GH_TOKEN: 'stub-token',
       GH_CALL_LOG: ghCallLogPath,
       STUB_ISSUES_JSON: issuesPath,
-      STUB_CURRENT_HEAD_SHA:
-        environment.STUB_CURRENT_HEAD_SHA ?? environment.HEAD_SHA ?? '',
+      STUB_HEAD_SHAS:
+        environment.STUB_HEAD_SHAS ??
+        [environment.HEAD_SHA ?? '', environment.HEAD_SHA ?? ''].join('\n'),
+      STUB_HEAD_SHA_COUNTER: headShaCounterPath,
     };
     for (const [name, value] of Object.entries(environment)) {
       if (value !== undefined) {
@@ -196,11 +205,18 @@ describe('ci-success-default-branch-close-issue.sh', () => {
       if (expectedIssueNumber === undefined) {
         expect(commentCall).toBeUndefined();
         expect(closeCall).toBeUndefined();
+        expect(
+          result.ghCallLog.filter((call) => call.includes('api')).length,
+        ).toBe(1);
       } else {
         expect(commentCall).toContain(String(expectedIssueNumber));
         expect(commentCall).toContain(RUN_URL);
         expect(closeCall).toContain(String(expectedIssueNumber));
         expect(closeCall).toContain('--reason completed');
+        expect(
+          result.ghCallLog.filter((call) => call.includes('api')).length,
+        ).toBe(2);
+        expect(result.ghCallLog.join('\n')).not.toContain('issue reopen');
       }
     },
   );
@@ -256,7 +272,7 @@ describe('ci-success-default-branch-close-issue.sh', () => {
         RUN_URL,
         HEAD_SHA: 'stale-head-sha',
         HEAD_BRANCH,
-        STUB_CURRENT_HEAD_SHA: HEAD_SHA,
+        STUB_HEAD_SHAS: `${HEAD_SHA}\n${HEAD_SHA}`,
       },
       [
         {
@@ -273,6 +289,7 @@ describe('ci-success-default-branch-close-issue.sh', () => {
     expect(result.ghCallLog.join('\n')).not.toContain('issue list');
     expect(result.ghCallLog.join('\n')).not.toContain('issue comment');
     expect(result.ghCallLog.join('\n')).not.toContain('issue close');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue reopen');
     expect(result.stdout).toMatch(
       /skipped.*close.*current default-branch head/i,
     );
@@ -297,5 +314,34 @@ describe('ci-success-default-branch-close-issue.sh', () => {
     expect(result.ghCallLog[2]).toContain(RUN_URL);
     expect(result.ghCallLog[3]).toContain('issue close');
     expect(result.ghCallLog[3]).toContain('--reason completed');
+    expect(result.ghCallLog[4]).toContain('api');
+  });
+
+  test('reopens the notice when the default-branch head moves during close', () => {
+    const result = runCloseIssueScript(
+      {
+        REPOSITORY,
+        ISSUE_TITLE,
+        RUN_URL,
+        HEAD_SHA,
+        HEAD_BRANCH,
+        STUB_HEAD_SHAS: `${HEAD_SHA}\nmoved-head-sha`,
+      },
+      [
+        {
+          number: 42,
+          title: ISSUE_TITLE,
+          author: { is_bot: true, login: 'app/github-actions' },
+        },
+      ],
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.ghCallLog[3]).toContain('issue close');
+    expect(result.ghCallLog[4]).toContain('api');
+    expect(result.ghCallLog[5]).toContain('issue reopen 42');
+    expect(result.ghCallLog[5]).toContain('--repo');
+    expect(result.ghCallLog[5]).toContain(REPOSITORY);
+    expect(result.stdout).toMatch(/reopened/i);
   });
 });
