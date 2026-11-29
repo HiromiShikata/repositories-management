@@ -391,16 +391,18 @@ jobs:
         env:
           DONT_MERGE_OUTCOME: ${{ steps.dont-merge.outcome }}
           BARE_ISSUE_OUTCOME: ${{ steps.bare-issue.outcome }}
+          COMMIT_LINT_CHECKOUT_OUTCOME: ${{ steps.commit-lint-checkout.outcome }}
           COMMIT_LINT_TITLE_OUTCOME: ${{ steps.commit-lint-title.outcome }}
           COMMIT_LINT_RUN_OUTCOME: ${{ steps.commit-lint-run.outcome }}
           GITLEAKS_DOWNLOAD_OUTCOME: ${{ steps.gitleaks-download.outcome }}
           GITLEAKS_RUN_OUTCOME: ${{ steps.gitleaks-run.outcome }}
+          LINKED_ISSUES_CHECKOUT_OUTCOME: ${{ steps.linked-issues-checkout.outcome }}
           LINKED_ISSUES_OUTCOME: ${{ steps.linked-issues.outcome }}
         run: |
           failed=0
-          for check in dont-merge bare-issue commit-lint-title commit-lint-run gitleaks-download gitleaks-run linked-issues; do
+          for check in dont-merge bare-issue commit-lint-checkout commit-lint-title commit-lint-run gitleaks-download gitleaks-run linked-issues-checkout linked-issues; do
             variable=$(printf '%s' "$check" | tr '[:lower:]-' '[:upper:]_')_OUTCOME
-            if [ "${!variable}" = "failure" ]; then
+            if [ "${!variable}" != "success" ] && [ "${!variable}" != "skipped" ]; then
               echo "Pull request check failed: $check"
               failed=1
             fi
