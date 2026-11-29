@@ -389,7 +389,7 @@ const prTitleConventionalCommitStepName =
 type GitHubActionsExpressionContext = {
   github: {
     head_ref: string;
-    event_name?: string;
+    event_name: string;
     event?: {
       action?: string;
       pull_request?: { user?: { login?: string } };
@@ -407,11 +407,15 @@ const extractIfConditionExpression = (stepName: string): string => {
   if (ifLineIndex < 0) {
     throw new Error(`no if: line found in step block for: ${stepName}`);
   }
+  const ifLineIndentation =
+    lines[ifLineIndex].length - lines[ifLineIndex].trimStart().length;
   const firstLine = lines[ifLineIndex].replace(/^\s*if:\s*/, '').trim();
-  const continuation = lines
-    .slice(ifLineIndex + 1)
-    .filter((line) => line.trim() !== '' && line.length - line.trimStart().length > 8)
-    .map((line) => line.trim());
+  const continuation: string[] = [];
+  for (const line of lines.slice(ifLineIndex + 1)) {
+    if (line.trim() === '') continue;
+    if (line.length - line.trimStart().length <= ifLineIndentation) break;
+    continuation.push(line.trim());
+  }
   return [firstLine, ...continuation]
     .filter((part) => !/^[>|][-+]?$/.test(part))
     .join(' ');
@@ -449,7 +453,7 @@ const evaluateGitHubActionsIfExpression = (
     if (varsTerm !== null) {
       const value = context.vars?.[varsTerm[1]];
       if (value !== undefined) return value;
-      throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
+      return '';
     }
     if (trimmed === 'always()') {
       return 'true';
@@ -520,7 +524,8 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'fleet-live' },
+          github: { head_ref: 'fleet-live', event_name: 'pull_request' },
+          vars: {},
         }),
       ).toBe(false);
     },
@@ -532,7 +537,11 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'fleet-live-to-main' },
+          github: {
+            head_ref: 'fleet-live-to-main',
+            event_name: 'pull_request',
+          },
+          vars: {},
         }),
       ).toBe(false);
     },
@@ -544,7 +553,8 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'i757' },
+          github: { head_ref: 'i757', event_name: 'pull_request' },
+          vars: {},
         }),
       ).toBe(true);
     },
@@ -553,11 +563,16 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
 
 describe('"Check PR title follows conventional commit format" step is never skipped based on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
   test.each(['fleet-live', 'fleet-live-to-main', 'i757'])(
-    'runs unconditionally (if: absent defaults to always-run) when github.head_ref is %s',
+    'does not reference github.head_ref and runs for a pull_request event when github.head_ref is %s',
     (headRef) => {
+      const expression = extractIfConditionExpression(
+        prTitleConventionalCommitStepName,
+      );
+      expect(expression).not.toContain('github.head_ref');
       expect(
-        stepRunsForContext(prTitleConventionalCommitStepName, {
-          github: { head_ref: headRef },
+        evaluateGitHubActionsIfExpression(expression, {
+          github: { head_ref: headRef, event_name: 'pull_request' },
+          vars: {},
         }),
       ).toBe(true);
     },
@@ -733,7 +748,7 @@ describe('commit-lint steps with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
   test.each(commitLintStepNames)('%s is skipped when repository CI is enabled', (stepName) => {
     expect(
       evaluateGitHubActionsIfExpression(extractIfConditionExpression(stepName), {
-        github: { head_ref: 'feature' },
+        github: { head_ref: 'feature', event_name: 'pull_request' },
         vars: { PULL_REQUEST_CHECKS_IN_REPOSITORY_CI: 'true' },
       }),
     ).toBe(false);
@@ -742,8 +757,8 @@ describe('commit-lint steps with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
   test.each(commitLintStepNames)('%s runs when repository CI is not enabled', (stepName) => {
     expect(
       evaluateGitHubActionsIfExpression(extractIfConditionExpression(stepName), {
-        github: { head_ref: 'feature' },
-        vars: { PULL_REQUEST_CHECKS_IN_REPOSITORY_CI: 'false' },
+        github: { head_ref: 'feature', event_name: 'pull_request' },
+        vars: {},
       }),
     ).toBe(true);
   });

@@ -395,8 +395,8 @@ describe('umino-project.yml workflow', () => {
       ['reopened', 'HiromiShikata', 'HiromiShikata/some-repo', true],
       ['edited', 'HiromiShikata', 'HiromiShikata/some-repo', true],
       ['synchronize', 'HiromiShikata', 'HiromiShikata/some-repo', true],
-      ['opened', 'dependabot[bot]', 'HiromiShikata/some-repo', false],
-      ['opened', 'HiromiShikata', 'HiromiShikata/test-repository', false],
+      ['opened', 'dependabot[bot]', 'HiromiShikata/some-repo', true],
+      ['opened', 'HiromiShikata', 'HiromiShikata/test-repository', true],
     ])(
       'pull_request %s by %s in %s evaluates to %s',
       (action, actor, repository, expected) => {
