@@ -13,6 +13,20 @@ if [ -z "${RUN_URL:-}" ]; then
   echo "RUN_URL environment variable is required" >&2
   exit 1
 fi
+if [ -z "${HEAD_SHA:-}" ]; then
+  echo "HEAD_SHA environment variable is required" >&2
+  exit 1
+fi
+if [ -z "${HEAD_BRANCH:-}" ]; then
+  echo "HEAD_BRANCH environment variable is required" >&2
+  exit 1
+fi
+
+CURRENT_HEAD_SHA=$(gh api "repos/$REPOSITORY/commits/$HEAD_BRANCH" --jq .sha)
+if [ "$CURRENT_HEAD_SHA" != "$HEAD_SHA" ]; then
+  echo "Skipped close: run for ${HEAD_SHA} is not the current default-branch head of ${HEAD_BRANCH} (${CURRENT_HEAD_SHA})."
+  exit 0
+fi
 
 BODY="CI succeeded on the default branch. [View the successful run](${RUN_URL})"
 
