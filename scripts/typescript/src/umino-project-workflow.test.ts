@@ -214,14 +214,6 @@ const substituteGithubEventIdentifiers = (
 const isBooleanValue = (value: unknown): value is boolean =>
   typeof value === 'boolean';
 
-const isRecordWithKey = (
-  value: object,
-  key: string,
-): value is Record<string, unknown> => key in value;
-
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
-
 const evaluateSubstitutedBooleanExpression = (
   expressionText: string,
 ): boolean => {
@@ -309,13 +301,43 @@ describe('umino-project.yml workflow', () => {
     'utf8',
   );
 
-  test('parses one umino-job and no separate linked-issues job', () => {
+  test('parses the combined umino job and the separate linked-issues job', () => {
     const workflow = yaml.load(workflowContent);
     if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
       throw new Error('workflow has no jobs map');
     }
-    expect(workflow.jobs['umino-job']).toBeDefined();
-    expect(workflow.jobs.check_pull_requests_to_link_issues).toBeUndefined();
+    expect(isRecord(workflow.jobs['umino-job'])).toBe(true);
+    expect(isRecord(workflow.jobs.check_pull_requests_to_link_issues)).toBe(true);
+  });
+
+  test('scopes the linked-issues GitHub App token to read-only permissions', () => {
+    const workflow: unknown = yaml.load(workflowContent);
+    const jobs =
+      isRecord(workflow) && isRecord(workflow.jobs) ? workflow.jobs : {};
+    const job = isRecord(jobs.check_pull_requests_to_link_issues)
+      ? jobs.check_pull_requests_to_link_issues
+      : {};
+    const steps: unknown[] = Array.isArray(job.steps) ? job.steps : [];
+    const appTokenStep = steps.find(
+      (step) => isRecord(step) && step.id === 'app-token',
+    );
+    const permissions =
+      isRecord(appTokenStep) && isRecord(appTokenStep.with)
+        ? appTokenStep.with
+        : {};
+
+    expect({
+      'permission-contents': permissions['permission-contents'],
+      'permission-issues': permissions['permission-issues'],
+    }).toEqual({
+      'permission-contents': 'read',
+      'permission-issues': 'read',
+    });
+    expect(
+      Object.entries(permissions).filter(
+        ([key, value]) => key.startsWith('permission-') && value === 'write',
+      ),
+    ).toEqual([]);
   });
 
   describe('pull request check failure gate', () => {
@@ -603,6 +625,164 @@ describe('umino-project.yml workflow', () => {
       },
     );
   });
+
+  describe('check_pull_requests_to_link_issues job condition', () => {
+    const checkJobIfCondition = extractJobIfConditionText(
+      workflowContent,
+      'check_pull_requests_to_link_issues:',
+    );
+    const baseSimulatedEvent: SimulatedGithubEvent = {
+      eventName: 'pull_request',
+      issueState: null,
+      pullRequestState: 'open',
+      action: 'edited',
+      repository: 'HiromiShikata/some-repo',
+      actor: 'HiromiShikata',
+      pullRequestAuthorLogin: 'HiromiShikata',
+    };
+
+    test('runs on edited event after implementation changes the PR body', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        baseSimulatedEvent,
+      );
+
+      expect(conditionResult).toBe(true);
+    });
+
+    test('runs on synchronize event after impl agent pushes commits', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, action: 'synchronize' },
+      );
+
+      expect(conditionResult).toBe(true);
+    });
+
+    test('runs on reopened event', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, action: 'reopened' },
+      );
+
+      expect(conditionResult).toBe(true);
+    });
+
+    test('skips opened event so impl agent can edit PR body before check runs', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, action: 'opened' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('skips labeled event so impl agent can edit PR body before check runs', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, action: 'labeled' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('only runs on pull_request events', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, eventName: 'issues' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('excludes dependabot[bot] actor', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, actor: 'dependabot[bot]' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('excludes app/dependabot actor', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, actor: 'app/dependabot' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('is skipped inside HiromiShikata/test-repository', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, repository: 'HiromiShikata/test-repository' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('job-level condition excludes dependabot[bot] PR author by user.login', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        checkJobIfCondition,
+        { ...baseSimulatedEvent, pullRequestAuthorLogin: 'dependabot[bot]' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    const pullRequestActionCases: {
+      action: string;
+      runsWhenVariableIsNotTrue: boolean;
+    }[] = [
+      { action: 'opened', runsWhenVariableIsNotTrue: false },
+      { action: 'reopened', runsWhenVariableIsNotTrue: true },
+      { action: 'review_requested', runsWhenVariableIsNotTrue: false },
+      { action: 'labeled', runsWhenVariableIsNotTrue: false },
+      { action: 'edited', runsWhenVariableIsNotTrue: true },
+      { action: 'synchronize', runsWhenVariableIsNotTrue: true },
+    ];
+
+    const repositoryVariableCases = pullRequestActionCases.flatMap(
+      ({ action, runsWhenVariableIsNotTrue }) => [
+        {
+          name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI unset`,
+          action,
+          pullRequestChecksInRepositoryCi: undefined,
+          expectedRun: runsWhenVariableIsNotTrue,
+        },
+        {
+          name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI false`,
+          action,
+          pullRequestChecksInRepositoryCi: 'false',
+          expectedRun: runsWhenVariableIsNotTrue,
+        },
+        {
+          name: `pull_request ${action} with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI true`,
+          action,
+          pullRequestChecksInRepositoryCi: 'true',
+          expectedRun: false,
+        },
+      ],
+    );
+
+    test.each(repositoryVariableCases)(
+      '$name evaluates the job condition to $expectedRun',
+      ({ action, pullRequestChecksInRepositoryCi, expectedRun }) => {
+        const conditionResult = evaluateIfConditionForSimulatedEvent(
+          checkJobIfCondition,
+          {
+            ...baseSimulatedEvent,
+            action,
+            pullRequestChecksInRepositoryCi,
+          },
+        );
+
+        expect(conditionResult).toBe(expectedRun);
+      },
+    );
+  });
+
 
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractIfConditionText(
@@ -1009,33 +1189,29 @@ describe('umino-project.yml workflow', () => {
   });
 
   describe('workflow event triggers', () => {
-    test('issues and pull_request triggers exclude assignment events while issues still triggers on opened and reopened', () => {
-      const output = execSync(
-        `python3 -c "import yaml, sys, json; d=yaml.safe_load(sys.stdin); on_section=d[True]; print(json.dumps({k: v['types'] for k, v in on_section.items()}))"`,
-        { input: workflowContent },
-      )
-        .toString()
-        .trim();
-      const triggerTypesByEvent: unknown = JSON.parse(output);
-      if (
-        triggerTypesByEvent === null ||
-        typeof triggerTypesByEvent !== 'object' ||
-        !isRecordWithKey(triggerTypesByEvent, 'issues') ||
-        !isRecordWithKey(triggerTypesByEvent, 'pull_request')
-      ) {
-        throw new Error(`unexpected output: ${output}`);
+    test('issues and pull_request triggers use the required event types', () => {
+      const workflow: unknown = yaml.load(workflowContent);
+      if (!isRecord(workflow)) {
+        throw new Error('workflow has no event trigger map');
       }
-      const { issues, pull_request: pullRequest } = triggerTypesByEvent;
-      if (!isStringArray(issues) || !isStringArray(pullRequest)) {
-        throw new Error(`unexpected output: ${output}`);
+      const eventTriggers = Object.entries(workflow).find(
+        ([key]) => key === 'true' || key === 'on',
+      )?.[1];
+      if (!isRecord(eventTriggers)) {
+        throw new Error('workflow has no event trigger map');
       }
-
-      expect(issues).not.toContain('assigned');
-      expect(issues).not.toContain('unassigned');
-      expect(pullRequest).not.toContain('assigned');
-      expect(pullRequest).not.toContain('unassigned');
-      expect(issues).toContain('opened');
-      expect(issues).toContain('reopened');
+      const issues = eventTriggers.issues;
+      const pullRequest = eventTriggers.pull_request;
+      if (!isRecord(issues) || !isRecord(pullRequest)) {
+        throw new Error('issues or pull_request trigger is invalid');
+      }
+      expect(issues.types).toEqual(['opened', 'reopened', 'labeled']);
+      expect(pullRequest.types).toEqual([
+        'opened',
+        'reopened',
+        'edited',
+        'synchronize',
+      ]);
     });
   });
 
