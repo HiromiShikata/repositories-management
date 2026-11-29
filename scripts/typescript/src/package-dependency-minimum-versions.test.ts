@@ -187,3 +187,64 @@ describe('scripts/typescript dependency range consistency', () => {
     },
   );
 });
+
+const typescriptEslintMinimumVersion = '8.73.0';
+const typescriptEslintPackageNames = [
+  '@typescript-eslint/parser',
+  '@typescript-eslint/eslint-plugin',
+];
+
+const readLockfilePackageVersion = (packageName: string): string =>
+  readExactVersion(
+    readStringField(
+      readRecordField(
+        readRecordField(
+          readJsonRecord(packageLockJsonPath),
+          'packages',
+          'package-lock.json',
+        ),
+        `node_modules/${packageName}`,
+        'package-lock.json packages',
+      ),
+      'version',
+      `package-lock.json node_modules/${packageName}`,
+    ),
+  );
+
+const readInstalledPackageVersion = (packageName: string): string =>
+  readExactVersion(
+    readStringField(
+      readJsonRecord(
+        path.join(__dirname, '../node_modules', packageName, 'package.json'),
+      ),
+      'version',
+      `node_modules/${packageName}/package.json`,
+    ),
+  );
+
+describe('scripts/typescript @typescript-eslint minimum version', () => {
+  test.each(typescriptEslintPackageNames)(
+    `%s is declared, locked and installed at least ${typescriptEslintMinimumVersion}`,
+    (packageName) => {
+      const declaredMinimumVersion = readCaretRangeMinimumVersion(
+        readStringField(
+          readPackageJsonSection('devDependencies'),
+          packageName,
+          'package.json devDependencies',
+        ),
+      );
+      const lockedVersion = readLockfilePackageVersion(packageName);
+      const installedVersion = readInstalledPackageVersion(packageName);
+
+      expect(
+        semver.gte(declaredMinimumVersion, typescriptEslintMinimumVersion),
+      ).toBe(true);
+      expect(semver.gte(lockedVersion, typescriptEslintMinimumVersion)).toBe(
+        true,
+      );
+      expect(semver.gte(installedVersion, typescriptEslintMinimumVersion)).toBe(
+        true,
+      );
+    },
+  );
+});
