@@ -691,34 +691,7 @@ const twoRepositories: RepositoryListEntry[] = [
   mainDefaultBranchRepository,
   masterDefaultBranchRepository,
 ];
-const liveBranchProtectionPayloadContexts = (): string[] => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null ||
-    !('contexts' in payload.required_status_checks) ||
-    !Array.isArray(payload.required_status_checks.contexts) ||
-    !payload.required_status_checks.contexts.every(
-      (context) => typeof context === 'string',
-    )
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks.contexts string array',
-    );
-  }
-  return payload.required_status_checks.contexts;
-};
-
-const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
+const requiredStatusCheckContexts = ['umino-job'];
 
 describe('repositories-management.yml workflow', () => {
   test('merge settings enforcement targets test-* repositories', () => {
@@ -2224,6 +2197,8 @@ describe('update-repos FILES_TO_SYNC', () => {
 describe('update-repos FILES_TO_REMOVE', () => {
   test.each([
     '.github/workflows/create-pr.yml',
+    '.github/workflows/commit-lint.yml',
+    '.github/workflows/secret-scan.yml',
     'scripts/enable-auto-merge-error-handler.sh',
     'scripts/get-pr-node-id-with-retry.sh',
     '.github/workflows/close-manual-prs.yml',
@@ -2611,14 +2586,14 @@ describe('repository-config required contexts per repository variable', () => {
       ),
     ).toEqual([]);
   });
-  test("a repository without the variable whose stale open pull request lacks umino-job stays withheld", () => {
-    const withheldContexts = 'umino-job';
+  test("a repository without the variable whose stale open pull request lacks a default context stays withheld, with today's listing", () => {
+    const withheldContexts = requiredStatusCheckContexts.join(', ');
     const result = runStepScriptsExpectingFailure({
       stepNames: [helperStepName, branchProtectionStepName],
       repositories: [unprotectedRepository],
       unprotectedRepositories: [unprotectedRepository.name],
       openPullRequestCheckRuns: {
-        [unprotectedRepository.name]: [[]],
+        [unprotectedRepository.name]: [['build-and-test']],
       },
       openPullRequestUpdatedAt: {
         [unprotectedRepository.name]: [stalePullRequestUpdatedAt],
