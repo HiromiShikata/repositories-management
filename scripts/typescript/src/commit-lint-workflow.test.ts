@@ -44,6 +44,15 @@ const extractRunScript = (stepName: string): string => {
   return scriptLines.join('\n');
 };
 
+const dontMergeStepNameMatch = workflowContent.match(/- name: (Check for [^\n]+)/);
+expect(dontMergeStepNameMatch).not.toBeNull();
+const dontMergeStepName = dontMergeStepNameMatch?.[1] ?? '';
+const dontMergeMarkerMatch = extractStepBlock(dontMergeStepName).match(
+  /grep -Hn '([^']+)'/,
+);
+expect(dontMergeMarkerMatch).not.toBeNull();
+const dontMergeMarker = dontMergeMarkerMatch?.[1] ?? '';
+
 const lintCommitsStepName = 'Lint commits';
 const commitlintBinaryPath = '/tmp/commitlint-run/node_modules/.bin/commitlint';
 const defaultBranchRefSentinel = 'origin/main-default-branch-sentinel';
@@ -733,8 +742,13 @@ describe('commit-lint steps with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
   const commitLintStepNames = [
     lintCommitsStepName,
     prTitleConventionalCommitStepName,
-    'Check for DONTMERGE',
+    dontMergeStepName,
   ];
+
+  test('derives the marker from the workflow grep command', () => {
+    expect(dontMergeMarker).toBeTruthy();
+    expect(extractRunScript(dontMergeStepName)).toContain(dontMergeMarker);
+  });
 
   test.each(commitLintStepNames)('%s is skipped when repository CI is enabled', (stepName) => {
     expect(
