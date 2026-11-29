@@ -231,6 +231,27 @@ const extractParsedWorkflowIfExpressionText = (
   return targetRecord.if;
 };
 
+const extractParsedWorkflowStep = (
+  workflowContent: string,
+  id: string,
+): Record<string, unknown> => {
+  const workflow: unknown = yaml.load(workflowContent);
+  if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+    throw new Error('workflow has no jobs map');
+  }
+  const uminoJob = workflow.jobs['umino-job'];
+  if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
+    throw new Error('umino-job has no steps list');
+  }
+  const step = uminoJob.steps.find(
+    (candidate) => isRecord(candidate) && candidate.id === id,
+  );
+  if (!isRecord(step)) {
+    throw new Error(`workflow step ${id} was not found`);
+  }
+  return step;
+};
+
 describe('umino-project.yml workflow', () => {
   const workflowContent = fs.readFileSync(
     path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -244,6 +265,15 @@ describe('umino-project.yml workflow', () => {
     }
     expect(isRecord(workflow.jobs['umino-job'])).toBe(true);
     expect(isRecord(workflow.jobs.check_pull_requests_to_link_issues)).toBe(true);
+  });
+
+  test('uses the workspace expression for the commitlint config path', () => {
+    const lintCommitsStep = extractParsedWorkflowStep(workflowContent, 'commit-lint-run');
+    const env = lintCommitsStep.env;
+    if (!isRecord(env)) throw new Error('Lint commits step has no env map');
+    expect(env.COMMITLINT_CONFIG).toBe(
+      '${{ github.workspace }}/.github/workflows/configs/commitlint.config.cjs',
+    );
   });
 
   describe('umino-job condition', () => {
@@ -783,6 +813,39 @@ describe('umino-project.yml workflow', () => {
       actor: 'HiromiShikata',
       pullRequestAuthorLogin: 'HiromiShikata',
     };
+
+    const linkedIssuesStepIds = [
+      'linked-issues-app-token',
+      'linked-issues-checkout',
+      'linked-issues-node',
+      'linked-issues',
+    ];
+
+    test.each(linkedIssuesStepIds)('%s skips fork pull requests', (stepId) => {
+      const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+      expect(
+        evaluateIfConditionForSimulatedEvent(stepCondition, {
+          ...baseSimulatedEvent,
+          pullRequestHeadRepository: 'ForkOwner/some-repo',
+        }),
+      ).toBe(false);
+    });
+
+    test.each(['edited', 'synchronize', 'reopened'])(
+      'all linked-issues steps run for same-repository %s pull requests',
+      (action) => {
+        for (const stepId of linkedIssuesStepIds) {
+          const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+          expect(
+            evaluateIfConditionForSimulatedEvent(stepCondition, {
+              ...baseSimulatedEvent,
+              action,
+              pullRequestHeadRepository: 'HiromiShikata/some-repo',
+            }),
+          ).toBe(true);
+        }
+      },
+    );
 
     test('runs on edited event after implementation changes the PR body', () => {
       const conditionResult = evaluateIfConditionForSimulatedEvent(
