@@ -367,7 +367,7 @@ jobs:
           ACCOUNT_OWNER: HiromiShikata
       - name: Fail when a pull request check failed
         if: >-
-          always() && github.event_name == 'pull_request'
+          always() && github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         env:
           BARE_ISSUE_OUTCOME: ${{ steps.bare-issue.outcome }}
           COMMIT_LINT_CHECKOUT_OUTCOME: ${{ steps.commit-lint-checkout.outcome }}
