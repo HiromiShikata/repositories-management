@@ -12,6 +12,9 @@ const workflowContent = fs.readFileSync(workflowPath, 'utf8');
 const stepKeyIndentation = 8;
 const scriptIndentation = 10;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const extractStepBlock = (stepName: string): string => {
   const stepStart = workflowContent.indexOf(`- name: ${stepName}`);
   expect(stepStart).toBeGreaterThanOrEqual(0);
@@ -439,10 +442,10 @@ const evaluateGitHubActionsIfExpression = (
       const path = githubTerm[1].split('.');
       let value: unknown = context.github;
       for (const segment of path) {
-        if (typeof value !== 'object' || value === null || !(segment in value)) {
+        if (!isRecord(value) || !(segment in value)) {
           throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
         }
-        value = (value as Record<string, unknown>)[segment];
+        value = value[segment];
       }
       if (typeof value !== 'string') {
         throw new Error(`unsupported operand in GitHub Actions expression evaluator: ${trimmed}`);
@@ -497,18 +500,6 @@ const evaluateGitHubActionsIfExpression = (
     return evaluated;
   }
   return expression.split('&&').map(evaluateComparison).every(Boolean);
-};
-
-const stepRunsForContext = (
-  stepName: string,
-  context: GitHubActionsExpressionContext,
-): boolean => {
-  const stepBlock = extractStepBlock(stepName);
-  const ifLineMatch = stepBlock.match(/^\s*if:\s*(.+)$/m);
-  if (ifLineMatch === null) {
-    return true;
-  }
-  return evaluateGitHubActionsIfExpression(ifLineMatch[1].trim(), context);
 };
 
 describe('"if" condition expressions gating fleet-live steps on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {

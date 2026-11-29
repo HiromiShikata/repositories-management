@@ -252,15 +252,27 @@ type ParsedWorkflowStep = {
   env?: unknown;
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isParsedWorkflowStep = (value: unknown): value is ParsedWorkflowStep =>
+  isRecord(value);
+
 const extractParsedWorkflowStep = (
   workflowContent: string,
   stepName: string,
 ): ParsedWorkflowStep => {
-  const workflow = yaml.load(workflowContent) as {
-    jobs?: Record<string, { steps?: ParsedWorkflowStep[] }>;
-  };
-  const step = workflow.jobs?.['umino-job']?.steps?.find(
-    (candidate) => candidate.name === stepName,
+  const workflow = yaml.load(workflowContent);
+  if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+    throw new Error('workflow has no jobs map');
+  }
+  const uminoJob = workflow.jobs['umino-job'];
+  if (!isRecord(uminoJob) || !Array.isArray(uminoJob.steps)) {
+    throw new Error('umino-job has no steps list');
+  }
+  const step = uminoJob.steps.find(
+    (candidate): candidate is ParsedWorkflowStep =>
+      isParsedWorkflowStep(candidate) && candidate.name === stepName,
   );
   if (!step) throw new Error(`workflow step was not found: ${stepName}`);
   return step;
@@ -273,9 +285,7 @@ const extractOutcomeEnvironment = (
     throw new Error('pull request check gate step has no environment map');
   }
   const outcomeEnvironment: Record<string, string> = {};
-  for (const [environmentName, expression] of Object.entries(
-    step.env as Record<string, unknown>,
-  )) {
+  for (const [environmentName, expression] of Object.entries(step.env)) {
     if (!environmentName.endsWith('_OUTCOME') || typeof expression !== 'string') {
       throw new Error(`unexpected pull request check gate environment: ${environmentName}`);
     }
@@ -300,9 +310,10 @@ describe('umino-project.yml workflow', () => {
   );
 
   test('parses one umino-job and no separate linked-issues job', () => {
-    const workflow = yaml.load(workflowContent) as {
-      jobs: Record<string, unknown>;
-    };
+    const workflow = yaml.load(workflowContent);
+    if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+      throw new Error('workflow has no jobs map');
+    }
     expect(workflow.jobs['umino-job']).toBeDefined();
     expect(workflow.jobs.check_pull_requests_to_link_issues).toBeUndefined();
   });
