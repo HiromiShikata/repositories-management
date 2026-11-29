@@ -20,6 +20,9 @@ case "\${1:-} \${2:-}" in
     ;;
   "issue close")
     ;;
+  "api "*)
+    printf '%s\n' "$STUB_CURRENT_HEAD_SHA"
+    ;;
   *)
     printf 'unexpected gh invocation: %s\\n' "$*" >&2
     exit 1
@@ -31,6 +34,9 @@ type CloseIssueEnvironment = {
   REPOSITORY?: string;
   ISSUE_TITLE?: string;
   RUN_URL?: string;
+  HEAD_SHA?: string;
+  HEAD_BRANCH?: string;
+  STUB_CURRENT_HEAD_SHA?: string;
 };
 
 type StubIssue = {
@@ -45,6 +51,7 @@ const runCloseIssueScript = (
 ): {
   exitCode: number | null;
   ghCallLog: string[];
+  stdout: string;
   stderr: string;
 } => {
   const sandbox = fs.mkdtempSync(
@@ -67,6 +74,8 @@ const runCloseIssueScript = (
       GH_TOKEN: 'stub-token',
       GH_CALL_LOG: ghCallLogPath,
       STUB_ISSUES_JSON: issuesPath,
+      STUB_CURRENT_HEAD_SHA:
+        environment.STUB_CURRENT_HEAD_SHA ?? environment.HEAD_SHA ?? '',
     };
     for (const [name, value] of Object.entries(environment)) {
       if (value !== undefined) {
@@ -85,6 +94,7 @@ const runCloseIssueScript = (
         .readFileSync(ghCallLogPath, 'utf8')
         .split('\n')
         .filter((line) => line.length > 0),
+      stdout: outcome.stdout ?? '',
       stderr: outcome.stderr ?? '',
     };
   } finally {
@@ -96,6 +106,8 @@ describe('ci-success-default-branch-close-issue.sh', () => {
   const REPOSITORY = 'HiromiShikata/test-repo';
   const ISSUE_TITLE = '[CI] Default branch: CI CI failure';
   const RUN_URL = 'https://github.com/HiromiShikata/test-repo/actions/runs/123';
+  const HEAD_SHA = 'current-head-sha';
+  const HEAD_BRANCH = 'main';
 
   test.each([
     {
@@ -168,12 +180,13 @@ describe('ci-success-default-branch-close-issue.sh', () => {
     'closes only the matching open issue: $name',
     ({ issues, expectedIssueNumber }) => {
       const result = runCloseIssueScript(
-        { REPOSITORY, ISSUE_TITLE, RUN_URL },
+        { REPOSITORY, ISSUE_TITLE, RUN_URL, HEAD_SHA, HEAD_BRANCH },
         issues,
       );
 
       expect(result.exitCode).toBe(0);
-      expect(result.ghCallLog[0]).toContain('issue list');
+      expect(result.ghCallLog[0]).toContain('api');
+      expect(result.ghCallLog[1]).toContain('issue list');
       const commentCall = result.ghCallLog.find((call) =>
         call.includes('issue comment'),
       );
@@ -193,20 +206,96 @@ describe('ci-success-default-branch-close-issue.sh', () => {
   );
 
   test('does nothing when no matching open issue exists', () => {
-    const result = runCloseIssueScript({ REPOSITORY, ISSUE_TITLE, RUN_URL });
+    const result = runCloseIssueScript({
+      REPOSITORY,
+      ISSUE_TITLE,
+      RUN_URL,
+      HEAD_SHA,
+      HEAD_BRANCH,
+    });
 
     expect(result.exitCode).toBe(0);
-    expect(result.ghCallLog).toHaveLength(1);
-    expect(result.ghCallLog[0]).toContain('issue list');
+    expect(result.ghCallLog).toHaveLength(2);
+    expect(result.ghCallLog[0]).toContain('api');
+    expect(result.ghCallLog[1]).toContain('issue list');
     expect(result.ghCallLog.join('\n')).not.toContain('issue comment');
     expect(result.ghCallLog.join('\n')).not.toContain('issue close');
   });
 
-  test('fails with a diagnostic when a required environment variable is missing', () => {
-    const result = runCloseIssueScript({ REPOSITORY, ISSUE_TITLE });
+  test.each([
+    {
+      name: 'RUN_URL',
+      environment: { REPOSITORY, ISSUE_TITLE, HEAD_SHA, HEAD_BRANCH },
+    },
+    {
+      name: 'HEAD_SHA',
+      environment: { REPOSITORY, ISSUE_TITLE, RUN_URL, HEAD_BRANCH },
+    },
+    {
+      name: 'HEAD_BRANCH',
+      environment: { REPOSITORY, ISSUE_TITLE, RUN_URL, HEAD_SHA },
+    },
+  ])(
+    'fails with a diagnostic when $name is missing',
+    ({ name, environment }) => {
+      const result = runCloseIssueScript(environment);
 
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain('RUN_URL environment variable is required');
-    expect(result.ghCallLog).toHaveLength(0);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(
+        `${name} environment variable is required`,
+      );
+      expect(result.ghCallLog).toHaveLength(0);
+    },
+  );
+
+  test('skips closing when the successful run is not the current default-branch head', () => {
+    const result = runCloseIssueScript(
+      {
+        REPOSITORY,
+        ISSUE_TITLE,
+        RUN_URL,
+        HEAD_SHA: 'stale-head-sha',
+        HEAD_BRANCH,
+        STUB_CURRENT_HEAD_SHA: HEAD_SHA,
+      },
+      [
+        {
+          number: 42,
+          title: ISSUE_TITLE,
+          author: { is_bot: true, login: 'app/github-actions' },
+        },
+      ],
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.ghCallLog).toHaveLength(1);
+    expect(result.ghCallLog[0]).toContain('api');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue list');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue comment');
+    expect(result.ghCallLog.join('\n')).not.toContain('issue close');
+    expect(result.stdout).toMatch(
+      /skipped.*close.*current default-branch head/i,
+    );
+  });
+
+  test('comments and closes a matching issue when the successful run is current', () => {
+    const result = runCloseIssueScript(
+      { REPOSITORY, ISSUE_TITLE, RUN_URL, HEAD_SHA, HEAD_BRANCH },
+      [
+        {
+          number: 42,
+          title: ISSUE_TITLE,
+          author: { is_bot: true, login: 'app/github-actions' },
+        },
+      ],
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.ghCallLog[0]).toContain('api');
+    expect(result.ghCallLog[1]).toContain('issue list');
+    expect(result.ghCallLog[2]).toContain('issue comment');
+    expect(result.ghCallLog[2]).toContain(RUN_URL);
+    expect(result.ghCallLog[3]).toContain('issue close');
+    expect(result.ghCallLog[3]).toContain('--reason completed');
   });
 });
