@@ -610,6 +610,120 @@ describe('umino-project.yml workflow', () => {
     );
   });
 
+  describe('Generate hs-bot-gh-ap installation token step condition', () => {
+    const appTokenIfCondition = extractIfConditionText(
+      extractStepBlockText(
+        workflowContent,
+        '- name: Generate hs-bot-gh-ap installation token',
+        '- name:',
+      ),
+    );
+    const eventCases: {
+      name: string;
+      eventName: string;
+      action: string;
+      actor: string;
+      repository?: string;
+      pullRequestHeadRepoFullName?: string;
+      expected: boolean;
+    }[] = [
+      {
+        name: 'issues event by an ordinary actor',
+        eventName: 'issues',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        expected: true,
+      },
+      {
+        name: 'pull_request event by an ordinary actor',
+        eventName: 'pull_request',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepoFullName: 'HiromiShikata/some-repo',
+        expected: true,
+      },
+      {
+        name: 'pull_request event from a fork by an ordinary actor',
+        eventName: 'pull_request',
+        action: 'opened',
+        actor: 'HiromiShikata',
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepoFullName: 'OtherOwner/some-repo',
+        expected: false,
+      },
+      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
+        name: `pull_request event by ${actor}`,
+        eventName: 'pull_request',
+        action: 'opened',
+        actor,
+        repository: 'HiromiShikata/some-repo',
+        pullRequestHeadRepoFullName: 'HiromiShikata/some-repo',
+        expected: false,
+      })),
+    ];
+
+    test.each(eventCases)('$name evaluates to $expected', (eventCase) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(appTokenIfCondition, {
+          eventName: eventCase.eventName,
+          issueState: eventCase.eventName === 'issues' ? 'open' : null,
+          pullRequestState: eventCase.eventName === 'pull_request' ? 'open' : null,
+          action: eventCase.action,
+          actor: eventCase.actor,
+          repository: eventCase.repository,
+          pullRequestHeadRepoFullName: eventCase.pullRequestHeadRepoFullName,
+        }),
+      ).toBe(eventCase.expected);
+    });
+  });
+
+  describe('Fail when a pull request check failed step condition', () => {
+    const pullRequestCheckGateIfCondition = extractIfConditionText(
+      extractStepBlockText(
+        workflowContent,
+        '- name: Fail when a pull request check failed',
+        '- name:',
+      ),
+    );
+    const baseSimulatedEvent: SimulatedGithubEvent = {
+      eventName: 'pull_request',
+      issueState: null,
+      pullRequestState: 'open',
+      action: 'synchronize',
+      repository: 'HiromiShikata/some-repo',
+      actor: 'HiromiShikata',
+      pullRequestAuthorLogin: 'HiromiShikata',
+    };
+
+    test('runs for a pull_request event when repository CI variable is unset', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, pullRequestChecksInRepositoryCi: undefined },
+      );
+
+      expect(conditionResult).toBe(true);
+    });
+
+    test('skips for a pull_request event when repository CI variable is true', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, pullRequestChecksInRepositoryCi: 'true' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+
+    test('skips for an issues event', () => {
+      const conditionResult = evaluateIfConditionForSimulatedEvent(
+        pullRequestCheckGateIfCondition,
+        { ...baseSimulatedEvent, eventName: 'issues' },
+      );
+
+      expect(conditionResult).toBe(false);
+    });
+  });
+
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractIfConditionText(
       extractStepBlockText(

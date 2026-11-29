@@ -21,6 +21,85 @@ const runGit = (repositoryDirectory: string, ...args: string[]): string => {
   return result.stdout.trim();
 };
 
+type SyntheticMergeRefFixture = {
+  directory: string;
+  previousPushHeadSha: string;
+  pullRequestHeadSha: string;
+  foreignBaseTipSha: string;
+  mergeRefHeadSha: string;
+};
+
+const commitFile = (
+  directory: string,
+  fileName: string,
+  content: string,
+  message: string,
+): string => {
+  fs.writeFileSync(path.join(directory, fileName), content);
+  runGit(directory, 'add', fileName);
+  runGit(directory, 'commit', '-qm', message);
+  return runGit(directory, 'rev-parse', 'HEAD');
+};
+
+const createSyntheticMergeRefFixture = (): SyntheticMergeRefFixture => {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'pull-request-commit-lint-merge-ref-'),
+  );
+  runGit(directory, 'init', '-q', '-b', 'main');
+  runGit(directory, 'config', 'user.name', 'Test Author');
+  runGit(directory, 'config', 'user.email', 'test@example.com');
+  commitFile(directory, 'common', 'common\n', 'common');
+  runGit(directory, 'checkout', '-qb', 'pr-head');
+  const previousPushHeadSha = commitFile(directory, 'feature', 'previous\n', 'previous push');
+  const pullRequestHeadSha = commitFile(directory, 'feature', 'current\n', 'current push');
+  runGit(directory, 'checkout', '-q', 'main');
+  const foreignBaseTipSha = commitFile(directory, 'base', 'foreign\n', 'base tip');
+  runGit(directory, 'merge', '--no-ff', 'pr-head', '-qm', 'synthetic merge ref');
+  const mergeRefHeadSha = runGit(directory, 'rev-parse', 'HEAD');
+  runGit(directory, 'checkout', '-q', '--detach', mergeRefHeadSha);
+  return {
+    directory,
+    previousPushHeadSha,
+    pullRequestHeadSha,
+    foreignBaseTipSha,
+    mergeRefHeadSha,
+  };
+};
+
+const runCommitLintScript = (
+  directory: string,
+  eventBefore: string,
+  prHeadSha: string,
+): string[] => {
+  const commitlintArgumentsPath = path.join(directory, 'commitlint-arguments');
+  const commitlintPath = path.join(directory, 'commitlint');
+  fs.writeFileSync(
+    commitlintPath,
+    '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$COMMITLINT_ARGUMENTS_PATH"\n',
+    { mode: 0o755 },
+  );
+  const result = spawnSync(
+    'bash',
+    [path.join(__dirname, '../../../scripts/pull-request-commit-lint.sh')],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        EVENT_ACTION: 'synchronize',
+        EVENT_BEFORE: eventBefore,
+        DEFAULT_BRANCH_REF: 'main',
+        PR_HEAD_SHA: prHeadSha,
+        COMMITLINT_BIN: commitlintPath,
+        COMMITLINT_CONFIG: path.join(directory, 'config.js'),
+        COMMITLINT_ARGUMENTS_PATH: commitlintArgumentsPath,
+      },
+    },
+  );
+  expect(result.status).toBe(0);
+  return fs.readFileSync(commitlintArgumentsPath, 'utf8').trim().split('\n');
+};
+
 describe('pull-request-commit-lint.sh', () => {
   const testCases: CommitLintCase[] = [
     {
@@ -153,6 +232,45 @@ describe('pull-request-commit-lint.sh', () => {
       ]);
     } finally {
       fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  test('synchronize excludes a foreign commit that reached synthetic merge-ref HEAD through the base tip', () => {
+    const fixture = createSyntheticMergeRefFixture();
+    try {
+      const argumentsPassed = runCommitLintScript(
+        fixture.directory,
+        fixture.previousPushHeadSha,
+        fixture.pullRequestHeadSha,
+      );
+      expect(argumentsPassed[0]).toBe(`--from=${fixture.previousPushHeadSha}`);
+      expect(argumentsPassed[1]).toBe(`--to=${fixture.pullRequestHeadSha}`);
+      expect(
+        runGit(
+          fixture.directory,
+          'rev-list',
+          `${fixture.previousPushHeadSha}..${fixture.pullRequestHeadSha}`,
+        ),
+      ).not.toContain(fixture.foreignBaseTipSha);
+    } finally {
+      fs.rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ['', 'empty'],
+    ['not-a-commit', 'non-existent'],
+  ])('synchronize with a %s PR head sha ends the range at HEAD', (prHeadSha) => {
+    const fixture = createSyntheticMergeRefFixture();
+    try {
+      const argumentsPassed = runCommitLintScript(
+        fixture.directory,
+        fixture.previousPushHeadSha,
+        prHeadSha,
+      );
+      expect(argumentsPassed[1]).toBe(`--to=${fixture.mergeRefHeadSha}`);
+    } finally {
+      fs.rmSync(fixture.directory, { recursive: true, force: true });
     }
   });
 });
