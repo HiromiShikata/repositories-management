@@ -318,7 +318,7 @@ jobs:
           tar -xzf "${GITLEAKS_ARCHIVE}" gitleaks
           chmod +x gitleaks
           ./gitleaks version
-        if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.event.action != 'edited'
+        if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Run gitleaks on PR commits
         id: gitleaks-run
         continue-on-error: true
@@ -328,7 +328,7 @@ jobs:
             --config=.gitleaks.toml \
             --verbose \
             --redact
-        if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.event.action != 'edited'
+        if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
         id: linked-issues-app-token
         if: >-
