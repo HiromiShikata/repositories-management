@@ -99,7 +99,14 @@ type RunResult = {
   variablesAfter: Record<string, string>;
 };
 
-const runSync = (scenario: Scenario): RunResult => {
+type RunOptions = {
+  useProjectNodeOverride: boolean;
+};
+
+const runSync = (
+  scenario: Scenario,
+  options: RunOptions = { useProjectNodeOverride: true },
+): RunResult => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'board-auto-add-'));
   try {
     const binDirectory = path.join(directory, 'bin');
@@ -154,6 +161,9 @@ const runSync = (scenario: Scenario): RunResult => {
         encoding: 'utf8',
         cwd: repositoryRoot,
         env: {
+          ...(options.useProjectNodeOverride
+            ? { PROJECT_V2_NODE_ID: 'PVT_fixture-board' }
+            : {}),
           PATH: `${binDirectory}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
           HOME: process.env.HOME ?? '/root',
           GH_TOKEN: 'stub-token',
