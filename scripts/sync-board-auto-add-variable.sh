@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that has an
-# enabled built-in "Auto-add to project <repository name>" workflow on any OPEN project board of the owner, and deletes
-# the variable everywhere else. Closed boards are ignored. The project workflow that skips issues the board already
-# adds reads it.
+# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that has an enabled
+# built-in "Auto-add to project <repository name>" workflow on any open project board, and deletes it everywhere else.
+# The project workflow that skips issues the board already adds reads it. Closed boards are ignored.
 # Inputs, read from the environment:
 #   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
-#   ORG_NAME           owner (a user or an organization) whose repositories and projects are configured; default HiromiShikata
+#   ORG_NAME           owner (a user or an organization); default HiromiShikata
 #   PROJECT_V2_NODE_ID optional; when set, only that one project board is read instead of every open board
 # Logs counts only. Repository names are never printed, because the logs of a public repository are public.
 set -euo pipefail
@@ -21,7 +20,6 @@ fail_with_message() {
   exit 1
 }
 
-# BOARD_WORKFLOWS is a JSON array with the workflows connection ({pageInfo, nodes}) of every board that is read.
 BOARD_WORKFLOWS='[]'
 OPEN_BOARD_COUNT=0
 
@@ -33,8 +31,7 @@ if [ -n "$PROJECT_V2_NODE_ID" ]; then
   BOARD_WORKFLOWS=$(jq -c '[.]' <<< "$WORKFLOWS_JSON") || fail_with_message "could not read the workflows of the project board"
   OPEN_BOARD_COUNT=1
 else
-  # shellcheck disable=SC2016 # the GraphQL variables are not shell variables
-  PROJECTS_QUERY='query($login: String!, $cursor: String) { repositoryOwner(login: $login) { ... on User { projectsV2(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } ... on Organization { projectsV2(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } } }'
+  PROJECTS_QUERY="query(\$login: String!, \$cursor: String) { repositoryOwner(login: \$login) { ... on User { projectsV2(first: 100, after: \$cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } ... on Organization { projectsV2(first: 100, after: \$cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } } }"
   CURSOR=""
   while :; do
     if [ -z "$CURSOR" ]; then
