@@ -1430,3 +1430,135 @@ describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
     },
   );
 });
+
+describe('umino-project.yml umino-job pull request condition with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI', () => {
+  const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
+    fs.readFileSync(
+      path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
+      'utf8',
+    ),
+    { kind: 'job', name: 'umino-job' },
+  );
+  const pullRequestEvent: SimulatedGithubEvent = {
+    eventName: 'pull_request',
+    issueState: null,
+    pullRequestState: 'open',
+    action: 'opened',
+    repository: 'HiromiShikata/some-repo',
+    actor: 'HiromiShikata',
+    issueAuthorType: 'User',
+  };
+  const issueEvent: SimulatedGithubEvent = {
+    ...pullRequestEvent,
+    eventName: 'issues',
+    issueState: 'open',
+    pullRequestState: null,
+    action: 'opened',
+  };
+
+  test.each([
+    {
+      caseName: 'pull request opened in a repository with the variable true',
+      event: {
+        ...pullRequestEvent,
+        action: 'opened',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: true,
+    },
+    {
+      caseName: 'pull request opened in a repository without the variable',
+      event: { ...pullRequestEvent, action: 'opened' },
+      expected: true,
+    },
+    {
+      caseName: 'pull request reopened in a repository with the variable true',
+      event: {
+        ...pullRequestEvent,
+        action: 'reopened',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: false,
+    },
+    {
+      caseName: 'pull request edited in a repository with the variable true',
+      event: {
+        ...pullRequestEvent,
+        action: 'edited',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: false,
+    },
+    {
+      caseName:
+        'pull request synchronize in a repository with the variable true',
+      event: {
+        ...pullRequestEvent,
+        action: 'synchronize',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: false,
+    },
+    {
+      caseName: 'pull request reopened in a repository without the variable',
+      event: { ...pullRequestEvent, action: 'reopened' },
+      expected: true,
+    },
+    {
+      caseName: 'pull request edited in a repository without the variable',
+      event: { ...pullRequestEvent, action: 'edited' },
+      expected: true,
+    },
+    {
+      caseName: 'pull request synchronize in a repository without the variable',
+      event: { ...pullRequestEvent, action: 'synchronize' },
+      expected: true,
+    },
+    {
+      caseName:
+        'pull request synchronize in a repository with the variable false',
+      event: {
+        ...pullRequestEvent,
+        action: 'synchronize',
+        pullRequestChecksInRepositoryCi: 'false',
+      },
+      expected: true,
+    },
+    {
+      caseName: 'pull request labeled in a repository with the variable true',
+      event: {
+        ...pullRequestEvent,
+        action: 'labeled',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: false,
+    },
+    {
+      caseName: 'issue opened in a repository with the variable true',
+      event: { ...issueEvent, pullRequestChecksInRepositoryCi: 'true' },
+      expected: true,
+    },
+    {
+      caseName: 'issue reopened in a repository with the variable true',
+      event: {
+        ...issueEvent,
+        action: 'reopened',
+        pullRequestChecksInRepositoryCi: 'true',
+      },
+      expected: true,
+    },
+  ])(
+    'evaluates to $expected for $caseName',
+    ({
+      event,
+      expected,
+    }: {
+      event: SimulatedGithubEvent;
+      expected: boolean;
+    }) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, event),
+      ).toBe(expected);
+    },
+  );
+});
