@@ -22,8 +22,19 @@ type WorkflowFixture = {
   enabled: boolean;
 };
 
-type Scenario = {
+type BoardFixture = {
+  closed: boolean;
   workflows: WorkflowFixture[];
+  workflowsHasNextPage?: boolean;
+};
+
+type ProjectPageFixture = {
+  boards: BoardFixture[];
+};
+
+type Scenario = {
+  projectPages?: ProjectPageFixture[];
+  workflows?: WorkflowFixture[];
   workflowsHasNextPage?: boolean;
   repositories: RepositoryFixture[];
   failingRepositories?: string[];
@@ -37,12 +48,14 @@ const ghStubSource = [
   'endpoint=""',
   'jq_expression=""',
   'value=""',
+  'cursor=""',
+  'query=""',
   'previous=""',
   'for argument in "$@"; do',
   '  case "$previous" in',
   '    --jq) jq_expression="$argument" ;;',
   '    --method) method="$argument" ;;',
-  '    -f) case "$argument" in value=*) value="${argument#value=}" ;; esac ;;',
+  '    -f|-F) case "$argument" in value=*) value="${argument#value=}" ;; cursor=*) cursor="${argument#cursor=}" ;; query=*) query="${argument#query=}" ;; esac ;;',
   '  esac',
   '  case "$argument" in repos/*) endpoint="$argument" ;; esac',
   '  previous="$argument"',
@@ -55,6 +68,16 @@ const ghStubSource = [
   '  exit 0',
   'fi',
   'if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then',
+  '  if printf "%s" "$query" | grep -q repositoryOwner; then',
+  '    page="$cursor"',
+  '    if [ -z "$page" ] || [ "$page" = "null" ]; then page="page-0"; fi',
+  '    if [ ! -f "$state_directory/project-pages/$page.json" ]; then',
+  '      echo "gh: Could not resolve to a node (HTTP 502)" >&2',
+  '      exit 1',
+  '    fi',
+  '    cat "$state_directory/project-pages/$page.json" | emit',
+  '    exit 0',
+  '  fi',
   '  cat "$state_directory/workflows.json" | emit',
   '  exit 0',
   'fi',
@@ -113,6 +136,35 @@ const runSync = (
     const stateDirectory = path.join(directory, 'state');
     fs.mkdirSync(binDirectory);
     fs.mkdirSync(path.join(stateDirectory, 'variables'), { recursive: true });
+    const projectPagesDirectory = path.join(stateDirectory, 'project-pages');
+    fs.mkdirSync(projectPagesDirectory);
+    (scenario.projectPages ?? []).forEach((page, index) => {
+      const hasNextPage = index < (scenario.projectPages ?? []).length - 1;
+      fs.writeFileSync(
+        path.join(projectPagesDirectory, `page-${index}.json`),
+        JSON.stringify({
+          data: {
+            repositoryOwner: {
+              projectsV2: {
+                pageInfo: {
+                  hasNextPage,
+                  endCursor: hasNextPage ? `page-${index + 1}` : null,
+                },
+                nodes: page.boards.map((board) => ({
+                  closed: board.closed,
+                  workflows: {
+                    pageInfo: {
+                      hasNextPage: board.workflowsHasNextPage ?? false,
+                    },
+                    nodes: board.workflows,
+                  },
+                })),
+              },
+            },
+          },
+        }),
+      );
+    });
     fs.writeFileSync(path.join(binDirectory, 'gh'), ghStubSource, {
       mode: 0o755,
     });
@@ -125,7 +177,7 @@ const runSync = (
               pageInfo: {
                 hasNextPage: scenario.workflowsHasNextPage ?? false,
               },
-              nodes: scenario.workflows,
+              nodes: scenario.workflows ?? [],
             },
           },
         },
@@ -317,5 +369,189 @@ describe('sync-board-auto-add-variable.sh sets BOARD_AUTO_ADD from the enabled a
     expect(result.variablesAfter[alpha]).toBe('true');
     expect(result.variablesAfter[delta]).toBeUndefined();
     expect(result.variablesAfter[gamma]).toBeUndefined();
+  });
+});
+
+const runAllOpenBoards = (scenario: Scenario): RunResult =>
+  runSync(scenario, { useProjectNodeOverride: false });
+
+const autoAdd = (repositoryName: string, enabled: boolean): WorkflowFixture => ({
+  name: `${autoAddPrefix}${repositoryName}`,
+  enabled,
+});
+
+describe('sync-board-auto-add-variable.sh reads every open project board when PROJECT_V2_NODE_ID is unset', () => {
+  test('sets true for the auto-add repositories of all open boards and deletes it everywhere else', () => {
+    const result = runAllOpenBoards({
+      projectPages: [
+        {
+          boards: [
+            {
+              closed: false,
+              workflows: [autoAdd(alpha, true), { name: 'Item added to project', enabled: true }],
+            },
+            {
+              closed: false,
+              workflows: [autoAdd(beta, true), autoAdd(gamma, false)],
+            },
+          ],
+        },
+      ],
+      repositories: [
+        { name: alpha, isArchived: false },
+        { name: beta, isArchived: false, variable: 'false' },
+        { name: gamma, isArchived: false, variable: 'true' },
+        { name: delta, isArchived: false, variable: 'true' },
+        { name: archived, isArchived: true },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.variablesAfter).toEqual({ [alpha]: 'true', [beta]: 'true' });
+    expect(writeCalls(result.calls).sort()).toEqual(
+      [
+        `DELETE repos/HiromiShikata/${delta}/actions/variables/BOARD_AUTO_ADD`,
+        `DELETE repos/HiromiShikata/${gamma}/actions/variables/BOARD_AUTO_ADD`,
+        `PATCH repos/HiromiShikata/${beta}/actions/variables/BOARD_AUTO_ADD`,
+        `POST repos/HiromiShikata/${alpha}/actions/variables`,
+      ].sort(),
+    );
+    expect(result.stdout).toContain('open projects: 2');
+  });
+
+  test('reads every page of the owner project list before deciding', () => {
+    const result = runAllOpenBoards({
+      projectPages: [
+        { boards: [{ closed: false, workflows: [autoAdd(alpha, true)] }] },
+        { boards: [{ closed: false, workflows: [autoAdd(beta, true)] }] },
+      ],
+      repositories: [
+        { name: alpha, isArchived: false },
+        { name: beta, isArchived: false },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.variablesAfter).toEqual({ [alpha]: 'true', [beta]: 'true' });
+    expect(result.stdout).toContain('open projects: 2');
+  });
+
+  test('ignores a closed board even when its auto-add workflow is enabled', () => {
+    const result = runAllOpenBoards({
+      projectPages: [
+        {
+          boards: [
+            { closed: false, workflows: [autoAdd(alpha, true)] },
+            { closed: true, workflows: [autoAdd(delta, true)] },
+          ],
+        },
+      ],
+      repositories: [
+        { name: alpha, isArchived: false },
+        { name: delta, isArchived: false, variable: 'true' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.variablesAfter).toEqual({ [alpha]: 'true' });
+    expect(result.stdout).toContain('open projects: 1');
+  });
+
+  test('counts a repository once when two open boards both enable its auto-add workflow', () => {
+    const result = runAllOpenBoards({
+      projectPages: [
+        {
+          boards: [
+            { closed: false, workflows: [autoAdd(alpha, true)] },
+            { closed: false, workflows: [autoAdd(alpha, true)] },
+          ],
+        },
+      ],
+      repositories: [{ name: alpha, isArchived: false }],
+    });
+
+    expect(result.status).toBe(0);
+    expect(writeCalls(result.calls)).toEqual([
+      `POST repos/HiromiShikata/${alpha}/actions/variables`,
+    ]);
+    expect(result.stdout).toContain('auto-add workflows enabled: 2');
+    expect(result.stdout).toContain('repositories with an auto-add workflow: 1');
+  });
+
+  test('keeps PROJECT_V2_NODE_ID as an override that reads only that board', () => {
+    const result = runSync(
+      {
+        workflows: [autoAdd(alpha, true)],
+        projectPages: [
+          { boards: [{ closed: false, workflows: [autoAdd(delta, true)] }] },
+        ],
+        repositories: [
+          { name: alpha, isArchived: false },
+          { name: delta, isArchived: false, variable: 'true' },
+        ],
+      },
+      { useProjectNodeOverride: true },
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.variablesAfter).toEqual({ [alpha]: 'true' });
+  });
+
+  test.each([
+    {
+      caseName: 'only a closed board enables an auto-add workflow',
+      projectPages: [
+        { boards: [{ closed: true, workflows: [autoAdd(alpha, true)] }] },
+      ],
+    },
+    {
+      caseName: 'the open boards enable no auto-add workflow',
+      projectPages: [
+        {
+          boards: [
+            { closed: false, workflows: [{ name: 'Item added to project', enabled: true }] },
+            { closed: false, workflows: [autoAdd(alpha, false)] },
+          ],
+        },
+      ],
+    },
+    {
+      caseName: 'an open board has more workflows than one page holds',
+      projectPages: [
+        {
+          boards: [
+            {
+              closed: false,
+              workflows: [autoAdd(alpha, true)],
+              workflowsHasNextPage: true,
+            },
+          ],
+        },
+      ],
+    },
+  ])(
+    'refuses to change any variable when $caseName',
+    ({ projectPages }: { projectPages: ProjectPageFixture[] }) => {
+      const result = runAllOpenBoards({
+        projectPages,
+        repositories: [{ name: delta, isArchived: false, variable: 'true' }],
+      });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('FATAL');
+      expect(writeCalls(result.calls)).toEqual([]);
+      expect(result.variablesAfter).toEqual({ [delta]: 'true' });
+    },
+  );
+
+  test('fails loudly without changing anything when the owner project list cannot be read', () => {
+    const result = runAllOpenBoards({
+      repositories: [{ name: delta, isArchived: false, variable: 'true' }],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('FATAL');
+    expect(writeCalls(result.calls)).toEqual([]);
+    expect(result.variablesAfter).toEqual({ [delta]: 'true' });
   });
 });
