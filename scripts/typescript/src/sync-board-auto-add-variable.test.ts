@@ -375,7 +375,10 @@ describe('sync-board-auto-add-variable.sh sets BOARD_AUTO_ADD from the enabled a
 const runAllOpenBoards = (scenario: Scenario): RunResult =>
   runSync(scenario, { useProjectNodeOverride: false });
 
-const autoAdd = (repositoryName: string, enabled: boolean): WorkflowFixture => ({
+const autoAdd = (
+  repositoryName: string,
+  enabled: boolean,
+): WorkflowFixture => ({
   name: `${autoAddPrefix}${repositoryName}`,
   enabled,
 });
@@ -388,7 +391,10 @@ describe('sync-board-auto-add-variable.sh reads every open project board when PR
           boards: [
             {
               closed: false,
-              workflows: [autoAdd(alpha, true), { name: 'Item added to project', enabled: true }],
+              workflows: [
+                autoAdd(alpha, true),
+                { name: 'Item added to project', enabled: true },
+              ],
             },
             {
               closed: false,
@@ -475,7 +481,9 @@ describe('sync-board-auto-add-variable.sh reads every open project board when PR
       `POST repos/HiromiShikata/${alpha}/actions/variables`,
     ]);
     expect(result.stdout).toContain('auto-add workflows enabled: 2');
-    expect(result.stdout).toContain('repositories with an auto-add workflow: 1');
+    expect(result.stdout).toContain(
+      'repositories with an auto-add workflow: 1',
+    );
   });
 
   test('keeps PROJECT_V2_NODE_ID as an override that reads only that board', () => {
@@ -509,7 +517,10 @@ describe('sync-board-auto-add-variable.sh reads every open project board when PR
       projectPages: [
         {
           boards: [
-            { closed: false, workflows: [{ name: 'Item added to project', enabled: true }] },
+            {
+              closed: false,
+              workflows: [{ name: 'Item added to project', enabled: true }],
+            },
             { closed: false, workflows: [autoAdd(alpha, false)] },
           ],
         },
