@@ -169,13 +169,23 @@ describe('ci-failure-issue-creator.yml workflow', () => {
     });
   });
 
-  describe('close-resolved-issue job condition', () => {
-    const jobIfCondition = extractJobIfConditionText(
-      workflowContent,
-      'close-resolved-issue:',
-    );
+  describe('success path', () => {
+    const jobNamesOutput = execSync(
+      `python3 -c "import yaml, sys, json; d=yaml.safe_load(sys.stdin); print(json.dumps(list(d['jobs'].keys())))"`,
+      { input: workflowContent },
+    )
+      .toString()
+      .trim();
+    const jobNamesValue: unknown = JSON.parse(jobNamesOutput);
+    if (
+      !Array.isArray(jobNamesValue) ||
+      !jobNamesValue.every((name) => typeof name === 'string')
+    ) {
+      throw new Error(`unexpected job names output: ${jobNamesOutput}`);
+    }
+    const jobNames: string[] = jobNamesValue;
 
-    const baseEvent: SimulatedWorkflowRunEvent = {
+    const successEvent: SimulatedWorkflowRunEvent = {
       conclusion: 'success',
       headBranch: 'main',
       defaultBranch: 'main',
@@ -183,31 +193,24 @@ describe('ci-failure-issue-creator.yml workflow', () => {
       githubWorkflow: 'CI Failure Issue Creator',
     };
 
-    test.each([
-      {
-        name: 'successful run on the default branch from another workflow',
-        event: baseEvent,
-        expected: true,
-      },
-      {
-        name: 'failed run',
-        event: { ...baseEvent, conclusion: 'failure' },
-        expected: false,
-      },
-      {
-        name: 'successful run on another branch',
-        event: { ...baseEvent, headBranch: 'feature-branch' },
-        expected: false,
-      },
-      {
-        name: 'successful run from this workflow itself',
-        event: { ...baseEvent, workflowRunName: baseEvent.githubWorkflow },
-        expected: false,
-      },
-    ])('$name', ({ event, expected }) => {
-      expect(evaluateIfConditionForSimulatedEvent(jobIfCondition, event)).toBe(
-        expected,
-      );
+    test('keeps the job that creates or comments on the failure issue', () => {
+      expect(jobNames).toContain('create-or-comment-issue');
+    });
+
+    test('no job runs when the completed default-branch workflow succeeded', () => {
+      for (const jobName of jobNames) {
+        const jobIfCondition = extractJobIfConditionText(
+          workflowContent,
+          `${jobName}:`,
+        );
+        expect({
+          jobName,
+          runs: evaluateIfConditionForSimulatedEvent(
+            jobIfCondition,
+            successEvent,
+          ),
+        }).toEqual({ jobName, runs: false });
+      }
     });
   });
 });
