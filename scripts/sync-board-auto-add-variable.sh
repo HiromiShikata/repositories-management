@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner whose
-# default project board has an enabled built-in "Auto-add to project <repository name>" workflow, and deletes the
-# variable everywhere else. The umino-project workflow reads it to skip issues the board already adds.
+# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that has an enabled
+# built-in "Auto-add to project <repository name>" workflow on any open project board, and deletes it everywhere else.
+# The project workflow that skips issues the board already adds reads it. Closed boards are ignored.
 # Inputs, read from the environment:
-#   GH_TOKEN          required; token with read access to the project and write access to repository variables
-#   ORG_NAME          owner whose repositories are configured; default HiromiShikata
-#   PROJECT_V2_NODE_ID node ID of the project board; default is the default project board (project 48 of the owner)
+#   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
+#   ORG_NAME           owner (a user or an organization); default HiromiShikata
+#   PROJECT_V2_NODE_ID optional; when set, only that one project board is read instead of every open board
 # Logs counts only. Repository names are never printed, because the logs of a public repository are public.
 set -euo pipefail
 
 : "${GH_TOKEN:?GH_TOKEN is not set}"
 ORG_NAME="${ORG_NAME:-HiromiShikata}"
-PROJECT_V2_NODE_ID="${PROJECT_V2_NODE_ID:-PVT_kwHOAGJHa84AFWnr}"
+PROJECT_V2_NODE_ID="${PROJECT_V2_NODE_ID:-}"
 VARIABLE_NAME=BOARD_AUTO_ADD
 AUTO_ADD_WORKFLOW_PREFIX="Auto-add to project "
 
@@ -20,25 +20,58 @@ fail_with_message() {
   exit 1
 }
 
-WORKFLOWS_JSON=$(gh api graphql \
-  -f query="query(\$id: ID!) { node(id: \$id) { ... on ProjectV2 { workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } }" \
-  -f id="$PROJECT_V2_NODE_ID" \
-  --jq '.data.node.workflows') || fail_with_message "could not read the workflows of the project board"
+BOARD_WORKFLOWS='[]'
+OPEN_BOARD_COUNT=0
 
-if [ "$(jq -r '.pageInfo.hasNextPage' <<< "$WORKFLOWS_JSON")" != "false" ]; then
-  fail_with_message "the project board has more workflows than one page holds, so the set cannot be read completely"
+if [ -n "$PROJECT_V2_NODE_ID" ]; then
+  WORKFLOWS_JSON=$(gh api graphql \
+    -f query="query(\$id: ID!) { node(id: \$id) { ... on ProjectV2 { workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } }" \
+    -f id="$PROJECT_V2_NODE_ID" \
+    --jq '.data.node.workflows') || fail_with_message "could not read the workflows of the project board"
+  BOARD_WORKFLOWS=$(jq -c '[.]' <<< "$WORKFLOWS_JSON") || fail_with_message "could not read the workflows of the project board"
+  OPEN_BOARD_COUNT=1
+else
+  PROJECTS_QUERY="query(\$login: String!, \$cursor: String) { repositoryOwner(login: \$login) { ... on User { projectsV2(first: 100, after: \$cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } ... on Organization { projectsV2(first: 100, after: \$cursor) { pageInfo { hasNextPage endCursor } nodes { closed workflows(first: 100) { pageInfo { hasNextPage } nodes { name enabled } } } } } } }"
+  CURSOR=""
+  while :; do
+    if [ -z "$CURSOR" ]; then
+      CURSOR_ARGUMENT=(-F cursor=null)
+    else
+      CURSOR_ARGUMENT=(-f cursor="$CURSOR")
+    fi
+    PAGE_JSON=$(gh api graphql -f query="$PROJECTS_QUERY" -f login="$ORG_NAME" "${CURSOR_ARGUMENT[@]}" \
+      --jq '.data.repositoryOwner.projectsV2') || fail_with_message "could not list the projects of the owner"
+    if ! jq -e '.nodes | type == "array"' > /dev/null 2>&1 <<< "$PAGE_JSON"; then
+      fail_with_message "could not read the projects of the owner"
+    fi
+    PAGE_BOARD_WORKFLOWS=$(jq -c '[.nodes[] | select(.closed == false) | .workflows]' <<< "$PAGE_JSON") \
+      || fail_with_message "could not read the projects of the owner"
+    BOARD_WORKFLOWS=$(jq -c --argjson accumulated "$BOARD_WORKFLOWS" '$accumulated + .' <<< "$PAGE_BOARD_WORKFLOWS") \
+      || fail_with_message "could not read the projects of the owner"
+    OPEN_BOARD_COUNT=$((OPEN_BOARD_COUNT + $(jq 'length' <<< "$PAGE_BOARD_WORKFLOWS")))
+    if [ "$(jq -r '.pageInfo.hasNextPage' <<< "$PAGE_JSON")" != "true" ]; then
+      break
+    fi
+    CURSOR=$(jq -r '.pageInfo.endCursor // ""' <<< "$PAGE_JSON")
+    if [ -z "$CURSOR" ]; then
+      fail_with_message "the owner project list reports another page but no cursor to read it"
+    fi
+  done
 fi
 
-AUTO_ADD_REPOSITORIES=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
-  '.nodes[] | select(.enabled == true) | .name | select(startswith($prefix)) | ltrimstr($prefix)' \
-  <<< "$WORKFLOWS_JSON")
-AUTO_ADD_COUNT=0
-if [ -n "$AUTO_ADD_REPOSITORIES" ]; then
-  AUTO_ADD_COUNT=$(printf '%s\n' "$AUTO_ADD_REPOSITORIES" | wc -l)
+if [ "$(jq -r 'any(.[]; .pageInfo.hasNextPage)' <<< "$BOARD_WORKFLOWS")" != "false" ]; then
+  fail_with_message "an open project board has more workflows than one page holds, so the set cannot be read completely"
 fi
+
+AUTO_ADD_COUNT=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
+  '[.[].nodes[] | select(.enabled == true) | .name | select(startswith($prefix))] | length' \
+  <<< "$BOARD_WORKFLOWS")
 if [ "$AUTO_ADD_COUNT" -eq 0 ]; then
-  fail_with_message "no enabled auto-add workflow was found, so the variables would all be deleted; refusing to change anything"
+  fail_with_message "no enabled auto-add workflow was found on the open project boards, so the variables would all be deleted; refusing to change anything"
 fi
+AUTO_ADD_REPOSITORIES=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
+  '[.[].nodes[] | select(.enabled == true) | .name | select(startswith($prefix)) | ltrimstr($prefix)] | unique | .[]' \
+  <<< "$BOARD_WORKFLOWS")
 
 REPOSITORY_NAMES=$(gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived \
   --jq '.[] | select(.isArchived == false) | .name') || fail_with_message "could not list the repositories of the owner"
@@ -104,6 +137,7 @@ for REPOSITORY_NAME in $REPOSITORY_NAMES; do
   rm -f "$WRITE_ERROR_FILE"
 done
 
+echo "open projects: $OPEN_BOARD_COUNT"
 echo "auto-add workflows enabled: $AUTO_ADD_COUNT"
 echo "non-archived repositories: $CONSIDERED_COUNT"
 echo "repositories with an auto-add workflow: $AUTO_ADD_MATCHED_COUNT"
