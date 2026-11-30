@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that has an
 # enabled built-in "Auto-add to project <repository name>" workflow on any OPEN project board of the owner, and deletes
-# the variable everywhere else. Closed boards are ignored. The umino-project workflow reads it to skip issues the
-# board already adds.
+# the variable everywhere else. Closed boards are ignored. The project workflow that skips issues the board already
+# adds reads it.
 # Inputs, read from the environment:
 #   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
 #   ORG_NAME           owner (a user or an organization) whose repositories and projects are configured; default HiromiShikata
