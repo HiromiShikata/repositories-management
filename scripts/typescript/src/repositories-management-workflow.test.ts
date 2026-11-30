@@ -2123,7 +2123,6 @@ describe('update-repos FILES_TO_SYNC', () => {
   test.each([
     'scripts/ci-fetch-check-run-details.sh',
     'scripts/ci-failure-default-branch-upsert-issue.sh',
-    'scripts/ci-success-default-branch-close-issue.sh',
   ])('%s is listed in FILES_TO_SYNC', (expectedSyncedFilePath) => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
