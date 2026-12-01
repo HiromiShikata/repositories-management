@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that has an enabled
-# built-in "Auto-add to project <repository name>" workflow on any open project board, and deletes it everywhere else.
-# The project workflow that skips issues the board already adds reads it. Closed boards are ignored.
+# Sets the repository variable BOARD_AUTO_ADD to true in every non-archived repository of the owner that either has an
+# enabled built-in "Auto-add to project <repository name>" workflow on any open project board or carries the repository
+# topic "board-auto-add", and deletes it everywhere else. The project workflow that skips issues the board already adds
+# reads it. Closed boards are ignored.
+# The topic means the repository's issues reach its board without the per-issue job (for example a built-in auto-add
+# workflow with the default name, or the scheduled sweep of a CLI). Put the topic only on such a repository, because
+# the per-issue job then skips the issues created by non-bot users.
 # Inputs, read from the environment:
 #   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
 #   ORG_NAME           owner (a user or an organization); default HiromiShikata
@@ -14,6 +18,7 @@ ORG_NAME="${ORG_NAME:-HiromiShikata}"
 PROJECT_V2_NODE_ID="${PROJECT_V2_NODE_ID:-}"
 VARIABLE_NAME=BOARD_AUTO_ADD
 AUTO_ADD_WORKFLOW_PREFIX="Auto-add to project "
+BOARD_AUTO_ADD_TOPIC=board-auto-add
 
 fail_with_message() {
   echo "FATAL: $1" >&2
@@ -73,22 +78,31 @@ AUTO_ADD_REPOSITORIES=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
   '[.[].nodes[] | select(.enabled == true) | .name | select(startswith($prefix)) | ltrimstr($prefix)] | unique | .[]' \
   <<< "$BOARD_WORKFLOWS")
 
-REPOSITORY_NAMES=$(gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived \
-  --jq '.[] | select(.isArchived == false) | .name') || fail_with_message "could not list the repositories of the owner"
+REPOSITORY_LINES=$(gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived,repositoryTopics \
+  --jq '.[] | select(.isArchived == false) | [.name, ([.repositoryTopics[]?.name] | index("'"$BOARD_AUTO_ADD_TOPIC"'") != null | tostring)] | @tsv') \
+  || fail_with_message "could not list the repositories of the owner"
 
 CONSIDERED_COUNT=0
 AUTO_ADD_MATCHED_COUNT=0
+TOPIC_MARKED_COUNT=0
 SET_COUNT=0
 ALREADY_TRUE_COUNT=0
 DELETED_COUNT=0
 FAILED_COUNT=0
 
-for REPOSITORY_NAME in $REPOSITORY_NAMES; do
+while IFS=$'\t' read -r REPOSITORY_NAME TOPIC_MARKED <&3; do
+  if [ -z "$REPOSITORY_NAME" ]; then
+    continue
+  fi
   CONSIDERED_COUNT=$((CONSIDERED_COUNT + 1))
   WANTED="false"
   if grep -qxF -- "$REPOSITORY_NAME" <<< "$AUTO_ADD_REPOSITORIES"; then
     WANTED="true"
     AUTO_ADD_MATCHED_COUNT=$((AUTO_ADD_MATCHED_COUNT + 1))
+  fi
+  if [ "$TOPIC_MARKED" = "true" ]; then
+    WANTED="true"
+    TOPIC_MARKED_COUNT=$((TOPIC_MARKED_COUNT + 1))
   fi
 
   CURRENT_ERROR_FILE=$(mktemp)
@@ -135,12 +149,13 @@ for REPOSITORY_NAME in $REPOSITORY_NAMES; do
     fi
   fi
   rm -f "$WRITE_ERROR_FILE"
-done
+done 3<<< "$REPOSITORY_LINES"
 
 echo "open projects: $OPEN_BOARD_COUNT"
 echo "auto-add workflows enabled: $AUTO_ADD_COUNT"
 echo "non-archived repositories: $CONSIDERED_COUNT"
 echo "repositories with an auto-add workflow: $AUTO_ADD_MATCHED_COUNT"
+echo "repositories with the board-auto-add topic: $TOPIC_MARKED_COUNT"
 echo "variables set to true: $SET_COUNT"
 echo "variables already true: $ALREADY_TRUE_COUNT"
 echo "variables deleted: $DELETED_COUNT"
