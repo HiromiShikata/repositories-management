@@ -15,6 +15,7 @@ type RepositoryFixture = {
   name: string;
   isArchived: boolean;
   variable?: string;
+  topics?: string[];
 };
 
 type WorkflowFixture = {
@@ -189,6 +190,9 @@ const runSync = (
         scenario.repositories.map((repository) => ({
           name: repository.name,
           isArchived: repository.isArchived,
+          repositoryTopics: (repository.topics ?? []).map((topic) => ({
+            name: topic,
+          })),
         })),
       ),
     );
@@ -558,6 +562,127 @@ describe('sync-board-auto-add-variable.sh reads every open project board when PR
   test('fails loudly without changing anything when the owner project list cannot be read', () => {
     const result = runAllOpenBoards({
       repositories: [{ name: delta, isArchived: false, variable: 'true' }],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('FATAL');
+    expect(writeCalls(result.calls)).toEqual([]);
+    expect(result.variablesAfter).toEqual({ [delta]: 'true' });
+  });
+});
+
+const boardAutoAddTopic = 'board-auto-add';
+const topicMarked = 'fixture-topic-repository';
+const topicArchived = 'fixture-topic-archived-repository';
+const topicScenario = (repositories: RepositoryFixture[]): Scenario => ({
+  workflows: [{ name: `${autoAddPrefix}${alpha}`, enabled: true }],
+  repositories: [{ name: alpha, isArchived: false }, ...repositories],
+});
+
+describe('sync-board-auto-add-variable.sh also sets BOARD_AUTO_ADD for repositories carrying the board-auto-add topic', () => {
+  test('sets true for a topic-marked repository that has no auto-add workflow', () => {
+    const result = runSync(
+      topicScenario([
+        { name: topicMarked, isArchived: false, topics: [boardAutoAddTopic] },
+      ]),
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.variablesAfter).toEqual({
+      [alpha]: 'true',
+      [topicMarked]: 'true',
+    });
+    expect(writeCalls(result.calls).sort()).toEqual(
+      [
+        `POST repos/HiromiShikata/${alpha}/actions/variables`,
+        `POST repos/HiromiShikata/${topicMarked}/actions/variables`,
+      ].sort(),
+    );
+    expect(result.stdout).toContain(
+      'repositories with the board-auto-add topic: 1',
+    );
+  });
+
+  test('deletes the variable from a repository with neither an auto-add workflow nor the topic', () => {
+    const result = runSync(
+      topicScenario([
+        {
+          name: delta,
+          isArchived: false,
+          variable: 'true',
+          topics: ['unrelated-topic'],
+        },
+      ]),
+    );
+
+    expect(result.status).toBe(0);
+    expect(writeCalls(result.calls).sort()).toEqual(
+      [
+        `DELETE repos/HiromiShikata/${delta}/actions/variables/BOARD_AUTO_ADD`,
+        `POST repos/HiromiShikata/${alpha}/actions/variables`,
+      ].sort(),
+    );
+    expect(result.variablesAfter).toEqual({ [alpha]: 'true' });
+  });
+
+  test('ignores an archived repository carrying the topic', () => {
+    const result = runSync(
+      topicScenario([
+        {
+          name: topicArchived,
+          isArchived: true,
+          variable: 'true',
+          topics: [boardAutoAddTopic],
+        },
+      ]),
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.calls.filter((call) => call.includes(topicArchived))).toEqual(
+      [],
+    );
+    expect(result.variablesAfter[topicArchived]).toBe('true');
+  });
+
+  test('counts a repository once when it has both the topic and an enabled auto-add workflow', () => {
+    const result = runSync({
+      workflows: [{ name: `${autoAddPrefix}${alpha}`, enabled: true }],
+      repositories: [
+        { name: alpha, isArchived: false, topics: [boardAutoAddTopic] },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(writeCalls(result.calls)).toEqual([
+      `POST repos/HiromiShikata/${alpha}/actions/variables`,
+    ]);
+    expect(result.stdout).toContain(
+      'repositories with an auto-add workflow: 1',
+    );
+    expect(result.stdout).toContain(
+      'repositories with the board-auto-add topic: 1',
+    );
+  });
+
+  test('prints counts only and never the name of a topic-marked repository', () => {
+    const result = runSync(
+      topicScenario([
+        { name: topicMarked, isArchived: false, topics: [boardAutoAddTopic] },
+      ]),
+    );
+
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(output).not.toContain(topicMarked);
+    expect(output).not.toContain(alpha);
+  });
+
+  test('keeps the zero-auto-add guard when only the topic marks repositories', () => {
+    const result = runSync({
+      workflows: [{ name: 'Item added to project', enabled: true }],
+      repositories: [
+        { name: topicMarked, isArchived: false, topics: [boardAutoAddTopic] },
+        { name: delta, isArchived: false, variable: 'true' },
+      ],
     });
 
     expect(result.status).not.toBe(0);
