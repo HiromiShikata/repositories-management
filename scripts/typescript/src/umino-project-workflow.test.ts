@@ -212,10 +212,13 @@ const isUnknownArray = (value: unknown): value is unknown[] =>
 
 const extractParsedWorkflowIfExpressionText = (
   workflowContent: string,
-  target: { kind: 'job'; name: string } | { kind: 'step'; name: string } | {
-    kind: 'step';
-    runIncludes: string;
-  },
+  target:
+    | { kind: 'job'; name: string }
+    | { kind: 'step'; name: string }
+    | {
+        kind: 'step';
+        runIncludes: string;
+      },
 ): string => {
   const workflow: unknown = yaml.load(workflowContent);
   if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
@@ -431,17 +434,6 @@ describe('umino-project.yml workflow', () => {
       event: SimulatedGithubEvent;
     }[] = [
       {
-        name: 'pull_request opened event',
-        event: {
-          ...baseSimulatedEvent,
-          eventName: 'pull_request',
-          issueState: null,
-          pullRequestState: 'open',
-          action: 'opened',
-          pullRequestAuthorLogin: 'HiromiShikata',
-        },
-      },
-      {
         name: 'issues opened event',
         event: baseSimulatedEvent,
       },
@@ -506,15 +498,17 @@ describe('umino-project.yml workflow', () => {
         pullRequestHeadRepository: 'OtherOwner/some-repo',
         expected: false,
       },
-      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
-        name: `pull_request event by ${actor}`,
-        eventName: 'pull_request',
-        action: 'opened',
-        actor,
-        repository: 'HiromiShikata/some-repo',
-        pullRequestHeadRepository: 'HiromiShikata/some-repo',
-        expected: false,
-      })),
+      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map(
+        (actor) => ({
+          name: `pull_request event by ${actor}`,
+          eventName: 'pull_request',
+          action: 'opened',
+          actor,
+          repository: 'HiromiShikata/some-repo',
+          pullRequestHeadRepository: 'HiromiShikata/some-repo',
+          expected: false,
+        }),
+      ),
     ];
 
     test.each(eventCases)('$name evaluates to $expected', (eventCase) => {
@@ -522,7 +516,8 @@ describe('umino-project.yml workflow', () => {
         evaluateIfConditionForSimulatedEvent(appTokenIfCondition, {
           eventName: eventCase.eventName,
           issueState: eventCase.eventName === 'issues' ? 'open' : null,
-          pullRequestState: eventCase.eventName === 'pull_request' ? 'open' : null,
+          pullRequestState:
+            eventCase.eventName === 'pull_request' ? 'open' : null,
           action: eventCase.action,
           actor: eventCase.actor,
           repository: eventCase.repository,
@@ -541,10 +536,11 @@ describe('umino-project.yml workflow', () => {
   });
 
   describe('Fail when a pull request check failed step condition', () => {
-    const pullRequestCheckGateIfCondition = extractParsedWorkflowIfExpressionText(
-      workflowContent,
-      { kind: 'step', name: 'Fail when a pull request check failed' },
-    );
+    const pullRequestCheckGateIfCondition =
+      extractParsedWorkflowIfExpressionText(workflowContent, {
+        kind: 'step',
+        name: 'Fail when a pull request check failed',
+      });
     const baseSimulatedEvent: SimulatedGithubEvent = {
       eventName: 'pull_request',
       issueState: null,
@@ -590,21 +586,26 @@ describe('umino-project.yml workflow', () => {
     ];
     const pullRequestActions = ['opened', 'reopened', 'edited', 'synchronize'];
 
-    test.each(gitleaksStepNames.flatMap((stepName) =>
-      pullRequestActions.flatMap((action) =>
-        [undefined, 'false'].map((pullRequestChecksInRepositoryCi) => ({
-          stepName,
-          action,
-          pullRequestChecksInRepositoryCi,
-        })),
+    test.each(
+      gitleaksStepNames.flatMap((stepName) =>
+        pullRequestActions.flatMap((action) =>
+          [undefined, 'false'].map((pullRequestChecksInRepositoryCi) => ({
+            stepName,
+            action,
+            pullRequestChecksInRepositoryCi,
+          })),
+        ),
       ),
-    ))(
+    )(
       '$stepName runs on pull_request $action when repository CI variable is $pullRequestChecksInRepositoryCi',
       ({ stepName, action, pullRequestChecksInRepositoryCi }) => {
-        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
-          kind: 'step',
-          name: stepName,
-        });
+        const condition = extractParsedWorkflowIfExpressionText(
+          workflowContent,
+          {
+            kind: 'step',
+            name: stepName,
+          },
+        );
 
         expect(
           evaluateIfConditionForSimulatedEvent(condition, {
@@ -624,10 +625,13 @@ describe('umino-project.yml workflow', () => {
     test.each(gitleaksStepNames)(
       '%s skips when repository CI variable is true',
       (stepName) => {
-        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
-          kind: 'step',
-          name: stepName,
-        });
+        const condition = extractParsedWorkflowIfExpressionText(
+          workflowContent,
+          {
+            kind: 'step',
+            name: stepName,
+          },
+        );
 
         expect(
           evaluateIfConditionForSimulatedEvent(condition, {
@@ -644,7 +648,6 @@ describe('umino-project.yml workflow', () => {
       },
     );
   });
-
 
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractParsedWorkflowIfExpressionText(
@@ -669,7 +672,9 @@ describe('umino-project.yml workflow', () => {
     ];
 
     test.each(linkedIssuesStepIds)('%s skips fork pull requests', (stepId) => {
-      const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+      const stepCondition = String(
+        extractParsedWorkflowStep(workflowContent, stepId).if,
+      );
       expect(
         evaluateIfConditionForSimulatedEvent(stepCondition, {
           ...baseSimulatedEvent,
@@ -682,7 +687,9 @@ describe('umino-project.yml workflow', () => {
       'all linked-issues steps run for same-repository %s pull requests',
       (action) => {
         for (const stepId of linkedIssuesStepIds) {
-          const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+          const stepCondition = String(
+            extractParsedWorkflowStep(workflowContent, stepId).if,
+          );
           expect(
             evaluateIfConditionForSimulatedEvent(stepCondition, {
               ...baseSimulatedEvent,
@@ -845,70 +852,19 @@ describe('umino-project.yml workflow', () => {
     );
   });
 
-  describe('Auto assign PR to owner step condition', () => {
-    const autoAssignPullRequestIfCondition =
-      extractParsedWorkflowIfExpressionText(workflowContent, {
-        kind: 'step',
-        name: 'Auto assign PR to owner',
-      });
-    const cases: {
-      name: string;
-      action: string;
-      actor: string;
-      repository: string;
-      pullRequestHeadRepository?: string;
-      expected: boolean;
-    }[] = [
-      {
-        name: 'opened by an ordinary actor',
-        action: 'opened',
-        actor: 'HiromiShikata',
-        repository: 'HiromiShikata/some-repo',
-        expected: true,
-      },
-      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
-        name: `opened by ${actor}`,
-        action: 'opened',
-        actor,
-        repository: 'HiromiShikata/some-repo',
-        expected: false,
-      })),
-      {
-        name: 'opened in the test repository',
-        action: 'opened',
-        actor: 'HiromiShikata',
-        repository: 'HiromiShikata/test-repository',
-        expected: false,
-      },
-      {
-        name: 'opened from a fork',
-        action: 'opened',
-        actor: 'HiromiShikata',
-        repository: 'HiromiShikata/some-repo',
-        pullRequestHeadRepository: 'OtherOwner/some-repo',
-        expected: false,
-      },
-      {
-        name: 'reopened by an ordinary actor',
-        action: 'reopened',
-        actor: 'HiromiShikata',
-        repository: 'HiromiShikata/some-repo',
-        expected: false,
-      },
-    ];
-
-    test.each(cases)('$name evaluates to $expected', (testCase) => {
-      expect(
-        evaluateIfConditionForSimulatedEvent(autoAssignPullRequestIfCondition, {
-          eventName: 'pull_request',
-          issueState: null,
-          pullRequestState: 'open',
-          action: testCase.action,
-          actor: testCase.actor,
-          repository: testCase.repository,
-          pullRequestHeadRepository: testCase.pullRequestHeadRepository,
-        }),
-      ).toBe(testCase.expected);
+  describe('Auto assign PR to owner step removal', () => {
+    test('umino-job has no step assigning pull requests to the owner, and keeps the issue assign step', () => {
+      const workflow: unknown = yaml.load(workflowContent);
+      expect(isRecord(workflow) && isRecord(workflow.jobs)).toBe(true);
+      if (!isRecord(workflow) || !isRecord(workflow.jobs)) return;
+      const uminoJob = workflow.jobs['umino-job'];
+      expect(isRecord(uminoJob) && isUnknownArray(uminoJob.steps)).toBe(true);
+      if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) return;
+      const stepNames = uminoJob.steps
+        .filter(isRecord)
+        .map((step) => step.name);
+      expect(stepNames).not.toContain('Auto assign PR to owner');
+      expect(stepNames).toContain('Auto assign issue to owner');
     });
   });
 
@@ -1464,7 +1420,7 @@ describe('umino-project.yml umino-job pull request condition with PULL_REQUEST_C
         action: 'opened',
         pullRequestChecksInRepositoryCi: 'true',
       },
-      expected: true,
+      expected: false,
     },
     {
       caseName: 'pull request opened in a repository without the variable',
@@ -1536,6 +1492,11 @@ describe('umino-project.yml umino-job pull request condition with PULL_REQUEST_C
     {
       caseName: 'issue opened in a repository with the variable true',
       event: { ...issueEvent, pullRequestChecksInRepositoryCi: 'true' },
+      expected: true,
+    },
+    {
+      caseName: 'issue opened in a repository without the variable',
+      event: issueEvent,
       expected: true,
     },
     {
