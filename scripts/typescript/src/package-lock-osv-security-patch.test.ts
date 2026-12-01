@@ -44,6 +44,7 @@ const findPackageVersions = (
     });
 
 const vulnerableLockfileRanges = [
+  { packageName: 'cross-spawn', vulnerableRange: '>=7.0.0 <7.1.0' },
   { packageName: 'glob', vulnerableRange: '>=9.0.0 <14.0.2' },
   { packageName: 'minimatch', vulnerableRange: '>=7.0.0 <11.0.1' },
 ];
