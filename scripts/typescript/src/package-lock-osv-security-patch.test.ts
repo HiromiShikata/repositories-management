@@ -44,14 +44,12 @@ const findPackageVersions = (
     });
 
 const vulnerableLockfileRanges = [
+  { packageName: 'cross-spawn', vulnerableRange: '>=7.0.0 <7.1.0' },
   { packageName: 'glob', vulnerableRange: '>=9.0.0 <14.0.2' },
   { packageName: 'minimatch', vulnerableRange: '>=7.0.0 <11.0.1' },
 ];
 
-const minimumLockfileVersions = [
-  { packageName: 'fast-uri', minimum: '3.1.9' },
-  { packageName: 'cross-spawn', minimum: '7.1.0' },
-];
+const minimumLockfileVersions = [{ packageName: 'fast-uri', minimum: '3.1.9' }];
 
 const requiredOverrides = [
   { key: 'glob@>=9.0.0 <14.0.2', value: '14.0.6' },
@@ -77,9 +75,9 @@ describe('scripts/typescript/package-lock.json OSV security overrides', () => {
     ({ packageName, minimum }) => {
       const versions = findPackageVersions(readLockfilePackages(), packageName);
       expect(versions.length).toBeGreaterThan(0);
-      expect(versions.filter((version) => semver.lt(version, minimum))).toEqual(
-        [],
-      );
+      expect(
+        versions.filter((version) => semver.lt(version, minimum)),
+      ).toEqual([]);
     },
   );
 
