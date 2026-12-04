@@ -162,6 +162,7 @@ jobs:
 
   dependency-pull-request-approval:
     runs-on: ubuntu-latest
+    timeout-minutes: 7
     env:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
     steps:
@@ -189,8 +190,6 @@ jobs:
 
   label-sync:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -202,6 +201,8 @@ jobs:
         run: npm install -g github-label-sync@3.0.0
 
       - name: Sync Labels
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
           for repo in $(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | .name'); do
@@ -211,6 +212,7 @@ jobs:
 
   secrets-sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 7
     env:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
       HS_BOT_GH_AP_APP_ID: ${{ secrets.HS_BOT_GH_AP_APP_ID }}
