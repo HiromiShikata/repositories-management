@@ -13,6 +13,7 @@ concurrency:
 jobs:
   lint-typecheck-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 7
     permissions:
       contents: read
     steps:
