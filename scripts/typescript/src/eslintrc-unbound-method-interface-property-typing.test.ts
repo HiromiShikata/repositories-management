@@ -152,7 +152,7 @@ describe('scripts/typescript eslintrc unbound-method interface property typing',
 
     if (result.errorCount !== 0 || unboundMethodMessages.length !== 0) {
       throw new Error(
-        `expected linting "${PREVIOUSLY_FAILING_FILE_RELATIVE_PATH}" with the real .eslintrc.cjs to produce zero errors and zero "${UNBOUND_METHOD_RULE_ID}" messages, but got errorCount=${result.errorCount} and messages: ${JSON.stringify(result.messages)}`,
+        `expected linting "${PREVIOUSLY_FAILING_FILE_RELATIVE_PATH}" with the real eslint.config.mjs to produce zero errors and zero "${UNBOUND_METHOD_RULE_ID}" messages, but got errorCount=${result.errorCount} and messages: ${JSON.stringify(result.messages)}`,
       );
     }
 
@@ -160,7 +160,7 @@ describe('scripts/typescript eslintrc unbound-method interface property typing',
     expect(unboundMethodMessages).toEqual([]);
   });
 
-  test('a genuine method-shorthand unbound-method reference is still flagged by the real, unmodified .eslintrc.cjs', () => {
+  test('a genuine method-shorthand unbound-method reference is still flagged by the real, unmodified eslint.config.mjs', () => {
     const result = runRealEslintOnFile(
       fixtureFile.relativeFilePathFromScriptsTypescriptDirectory,
       [`--parser-options=project:${LINT_FIXTURE_TSCONFIG_RELATIVE_PATH}`],

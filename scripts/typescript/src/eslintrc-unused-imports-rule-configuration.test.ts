@@ -183,7 +183,7 @@ describe('scripts/typescript eslintrc unused-imports rule configuration', () => 
 
     if (result.fatalErrorCount !== 0 || configurationErrorMessages.length > 0) {
       throw new Error(
-        `expected linting the fixture with the real .eslintrc.cjs to produce no fatal or rule-not-found configuration error, but got fatalErrorCount=${result.fatalErrorCount} and configuration error messages: ${JSON.stringify(configurationErrorMessages)}`,
+        `expected linting the fixture with the real eslint.config.mjs to produce no fatal or rule-not-found configuration error, but got fatalErrorCount=${result.fatalErrorCount} and configuration error messages: ${JSON.stringify(configurationErrorMessages)}`,
       );
     }
 
@@ -203,7 +203,7 @@ describe('scripts/typescript eslintrc unused-imports rule configuration', () => 
 
     if (configuredUnusedImportsRuleIds.length === 0) {
       throw new Error(
-        'expected .eslintrc.cjs to configure at least one "unused-imports/*" rule',
+        'expected eslint.config.mjs to configure at least one "unused-imports/*" rule',
       );
     }
 
@@ -213,7 +213,7 @@ describe('scripts/typescript eslintrc unused-imports rule configuration', () => 
       );
       if (!installedUnusedImportsRuleNames.includes(configuredRuleName)) {
         throw new Error(
-          `.eslintrc.cjs configures rule "${configuredRuleId}", but the eslint-plugin-unused-imports package installed in node_modules only defines these rules: ${installedUnusedImportsRuleNames
+          `eslint.config.mjs configures rule "${configuredRuleId}", but the eslint-plugin-unused-imports package installed in node_modules only defines these rules: ${installedUnusedImportsRuleNames
             .map((name) => `unused-imports/${name}`)
             .join(', ')}`,
         );

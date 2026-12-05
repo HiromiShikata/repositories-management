@@ -189,10 +189,7 @@ describe('scripts/typescript dependency range consistency', () => {
 });
 
 const typescriptEslintMinimumVersion = '8.73.0';
-const typescriptEslintPackageNames = [
-  '@typescript-eslint/parser',
-  '@typescript-eslint/eslint-plugin',
-];
+const typescriptEslintPackageNames = ['typescript-eslint'];
 
 const readLockfilePackageVersion = (packageName: string): string =>
   readExactVersion(
@@ -222,7 +219,7 @@ const readInstalledPackageVersion = (packageName: string): string =>
     ),
   );
 
-describe('scripts/typescript @typescript-eslint minimum version', () => {
+describe('scripts/typescript typescript-eslint minimum version', () => {
   test.each(typescriptEslintPackageNames)(
     `%s is declared, locked and installed at least ${typescriptEslintMinimumVersion}`,
     (packageName) => {
