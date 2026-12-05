@@ -65,6 +65,8 @@ jobs:
             "scripts/check-dont-merge-marker.sh"
             "scripts/pull-request-commit-lint.sh"
             "scripts/add-url-item-to-project-board.sh"
+            "scripts/workflow-check-runs-state.sh"
+            "scripts/is-whitespace-or-quote-only-diff.sh"
             ".github/workflows/api-created_issue_pr.yml"
             ".github/workflows/ci-failure-issue-creator.yml"
             "scripts/ci-fetch-check-run-details.sh"
@@ -107,10 +109,7 @@ jobs:
             git diff
             git add .
             git diff --staged --quiet && { echo "No changes in $REPO"; cd ..; rm -rf $REPO; continue; }
-            STAGED_DIFF=$(git diff --staged)
-            REMOVED_NORMALIZED=$(echo "$STAGED_DIFF" | grep '^-' | grep -v '^--- ' | sed 's/^-//' | sed "s/[\"']/Q/g" | sort)
-            ADDED_NORMALIZED=$(echo "$STAGED_DIFF" | grep '^+' | grep -v '^+++ ' | sed 's/^+//' | sed "s/[\"']/Q/g" | sort)
-            if [ "$REMOVED_NORMALIZED" = "$ADDED_NORMALIZED" ]; then
+            if git diff --staged | "$GITHUB_WORKSPACE/scripts/is-whitespace-or-quote-only-diff.sh"; then
               echo "Only whitespace/quote-style changes in $REPO, skipping"
               cd ..; rm -rf $REPO; continue
             fi
@@ -180,7 +179,7 @@ jobs:
             for PR_URL in $PR_URLS; do
               PR_NUMBER="${PR_URL##*/}"
               HEAD_SHA=$(gh api "repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" --jq '.head.sha') || { echo "Warning: Failed to read $PR_URL"; continue; }
-              CHECK_STATE=$(gh api "repos/$ORG_NAME/$REPO/commits/$HEAD_SHA/check-runs" --jq '[.check_runs[] | {name: .name, status: .status, conclusion: .conclusion, at: (.completed_at // .started_at)}] | group_by(.name) | map(sort_by(.at) | last) | if length == 0 then "nochecks" elif any(.status != "completed") then "pending" elif any(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") then "failing" else "passing" end') || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
+              CHECK_STATE=$("$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
               if [ "$CHECK_STATE" = "nochecks" ] || [ "$CHECK_STATE" = "failing" ]; then
                 echo "Skipping $PR_URL because its check state is $CHECK_STATE"
                 continue
