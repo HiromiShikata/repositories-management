@@ -2197,7 +2197,6 @@ describe('update-repos FILES_TO_SYNC', () => {
     },
   );
 
-
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
