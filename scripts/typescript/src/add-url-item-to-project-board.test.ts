@@ -8,7 +8,12 @@ const scriptPath = path.join(
   '../../../scripts/add-url-item-to-project-board.sh',
 );
 
-const runCase = (graphqlBody: string, graphqlStatus: string) => {
+const runCase = (
+  graphqlBody: string,
+  graphqlStatus: string,
+  statusUpdateBody?: string,
+  statusUpdateStatus?: string,
+) => {
   const directory = mkdtempSync(
     path.join(tmpdir(), 'add-url-item-to-project-board-'),
   );
@@ -21,14 +26,22 @@ const runCase = (graphqlBody: string, graphqlStatus: string) => {
 set -e
 url=""
 has_write=false
+graphql_call=0
 for arg in "$@"; do
   [ "$arg" = "-w" ] && has_write=true
   [[ "$arg" == https://api.github.com/graphql ]] && url="$arg"
 done
 if [[ "$*" == *"/actions/variables/"* ]]; then
-  printf '{"message":"not found"}\\n404'
+  if [ -n '${statusUpdateBody ?? ''}' ]; then printf '{"value":"VALUE"}\\n200'; else printf '{"message":"not found"}\\n404'; fi
 elif [ "$url" = "https://api.github.com/graphql" ]; then
-  if $has_write; then printf '%s\\n%s' '${graphqlBody}' '${graphqlStatus}'; else printf '%s' '${graphqlBody}'; fi
+  graphql_call=$((graphql_call + 1))
+  if [ "$graphql_call" -eq 1 ]; then
+    if $has_write; then printf '%s\\n%s' '${graphqlBody}' '${graphqlStatus}'; else printf '%s' '${graphqlBody}'; fi
+  elif $has_write; then
+    printf '%s\\n%s' '${statusUpdateBody ?? ''}' '${statusUpdateStatus ?? ''}'
+  else
+    printf '%s' '${statusUpdateBody ?? ''}'
+  fi
 else
   printf '{"node_id":"NODE_ID"}\\n200'
 fi
@@ -45,6 +58,9 @@ fi
           ...process.env,
           PATH: `${binDirectory}:${process.env.PATH ?? ''}`,
           GH_TOKEN: 'token',
+          ...(statusUpdateStatus
+            ? { SET_STATUS_WHEN_ADDED_BY_URL: 'true' }
+            : {}),
         },
       },
     );
@@ -84,5 +100,37 @@ describe('add-url-item-to-project-board.sh GraphQL add response', () => {
     expect(result.stderr + result.stdout).toMatch(
       /GraphQL|item id|HTTP|rate limit|forbidden/i,
     );
+  });
+
+  test('rejects a non-2xx status-update response without GraphQL errors', () => {
+    const result = runCase(
+      '{"data":{"addProjectV2ItemById":{"item":{"id":"ITEM_ID"}}}}',
+      '200',
+      '{"message":"rate limit exceeded"}',
+      '403',
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr + result.stdout).toMatch(/GraphQL|HTTP|rate limit/i);
+  });
+
+  test('rejects a status-update response without the updated item id', () => {
+    const result = runCase(
+      '{"data":{"addProjectV2ItemById":{"item":{"id":"ITEM_ID"}}}}',
+      '200',
+      '{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":null}}}',
+      '200',
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr + result.stdout).toMatch(/GraphQL|item id|status/i);
+  });
+
+  test('accepts a successful status-update response', () => {
+    const result = runCase(
+      '{"data":{"addProjectV2ItemById":{"item":{"id":"ITEM_ID"}}}}',
+      '200',
+      '{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{"id":"ITEM_ID"}}}}',
+      '200',
+    );
+    expect(result.status).toBe(0);
   });
 });

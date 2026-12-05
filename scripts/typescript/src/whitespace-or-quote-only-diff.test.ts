@@ -21,6 +21,12 @@ test.each([
     '--- old-file\n+++ new-file\n-a = "x"\n+a = \'x\'\n',
     0,
   ],
+  [
+    'indentation changes are a real change',
+    '-a:\n-  key: v\n+a:\n+    key: v',
+    1,
+  ],
+  ['other whitespace changes are a real change', '-x  y\n+x y', 1],
 ])('%s', (_name, diff, expectedStatus) => {
   const result = spawnSync('bash', [scriptPath], {
     input: diff,
