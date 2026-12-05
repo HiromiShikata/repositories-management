@@ -141,20 +141,33 @@ if [ "$SET_STATUS_WHEN_ADDED_BY_URL" = "true" ]; then
     --arg fieldId "$STATUS_FIELD_ID" \
     --arg optionId "$AWAITING_WORKSPACE_OPTION_ID" \
     '{"query": "mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) { updateProjectV2ItemFieldValue(input: {projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: {singleSelectOptionId: $optionId}}) { projectV2Item { id } } }", "variables": {"projectId": $projectId, "itemId": $itemId, "fieldId": $fieldId, "optionId": $optionId}}')
-  STATUS_RESPONSE=$(curl -s -X POST \
+  STATUS_RAW_RESPONSE=$(curl -s -w '\n%{http_code}' -X POST \
     -H "Authorization: bearer $GH_TOKEN" \
     -H "Content-Type: application/json" \
     https://api.github.com/graphql \
     -d "$STATUS_PAYLOAD")
+  STATUS_HTTP_STATUS="${STATUS_RAW_RESPONSE##*$'\n'}"
+  STATUS_RESPONSE="${STATUS_RAW_RESPONSE%$'\n'*}"
   echo "$STATUS_RESPONSE"
 
+  case "$STATUS_HTTP_STATUS" in
+    2[0-9][0-9]) ;;
+    *) echo "GraphQL status update failed with HTTP status $STATUS_HTTP_STATUS" >&2; exit 1 ;;
+  esac
+
   if ! echo "$STATUS_RESPONSE" | jq '.' > /dev/null 2>&1; then
-    echo "Non-JSON response received for status update"
+    echo "Non-JSON response received for status update" >&2
     exit 1
   fi
 
   if echo "$STATUS_RESPONSE" | jq -e '.errors' > /dev/null; then
-    echo "GraphQL error occurred while setting status"
+    echo "GraphQL error occurred while setting status" >&2
+    exit 1
+  fi
+
+  STATUS_ITEM_ID=$(echo "$STATUS_RESPONSE" | jq -r '.data.updateProjectV2ItemFieldValue.projectV2Item.id')
+  if [ -z "$STATUS_ITEM_ID" ] || [ "$STATUS_ITEM_ID" = "null" ]; then
+    echo "No project item id returned while setting status" >&2
     exit 1
   fi
 fi
