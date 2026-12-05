@@ -8,6 +8,7 @@ const UMINO_BOT_TOKEN_VALUE = 'test-umino-bot-token';
 interface FakeRepositoryListItem {
   name: string;
   archived: boolean;
+  owner: { login: string };
 }
 
 interface FakeAddCollaboratorOptions {
@@ -28,7 +29,7 @@ interface FakeOctokitInstance {
   paginate: jest.Mock<Promise<FakeRepositoryListItem[]>, [unknown, unknown]>;
   rest: {
     repos: {
-      listForUser: jest.Mock;
+      listForAuthenticatedUser: jest.Mock;
       addCollaborator: jest.Mock<
         Promise<FakeAddCollaboratorResponse>,
         [FakeAddCollaboratorOptions]
@@ -54,7 +55,7 @@ const createFakeOctokitInstance = (): FakeOctokitInstance => ({
   paginate: jest.fn<Promise<FakeRepositoryListItem[]>, [unknown, unknown]>(),
   rest: {
     repos: {
-      listForUser: jest.fn(),
+      listForAuthenticatedUser: jest.fn(),
       addCollaborator: jest.fn<
         Promise<FakeAddCollaboratorResponse>,
         [FakeAddCollaboratorOptions]
@@ -126,9 +127,22 @@ describe('OctokitUminoBotCollaboratorRepository', () => {
   test('listNonArchivedRepositoryNames returns only non-archived repository names', async () => {
     const ownerOctokit = createFakeOctokitInstance();
     ownerOctokit.paginate.mockResolvedValue([
-      { name: 'repo-active-1', archived: false },
-      { name: 'repo-archived', archived: true },
-      { name: 'repo-active-2', archived: false },
+      {
+        name: 'repo-active-1',
+        archived: false,
+        owner: { login: 'test-owner' },
+      },
+      { name: 'repo-archived', archived: true, owner: { login: 'test-owner' } },
+      {
+        name: 'repo-active-2',
+        archived: false,
+        owner: { login: 'test-owner' },
+      },
+      {
+        name: 'other-owner-repo',
+        archived: false,
+        owner: { login: 'other-owner' },
+      },
     ]);
     configureOctokitConstructor(ownerOctokit, createFakeOctokitInstance());
 
@@ -136,6 +150,13 @@ describe('OctokitUminoBotCollaboratorRepository', () => {
     const names = await repository.listNonArchivedRepositoryNames();
 
     expect(names).toEqual(['repo-active-1', 'repo-active-2']);
+    expect(
+      ownerOctokit.rest.repos.listForAuthenticatedUser,
+    ).toHaveBeenCalledWith({
+      affiliation: 'owner',
+      visibility: 'all',
+      per_page: 100,
+    });
   });
 
   test('inviteAsWriteCollaborator returns invited result when response status is 201', async () => {
