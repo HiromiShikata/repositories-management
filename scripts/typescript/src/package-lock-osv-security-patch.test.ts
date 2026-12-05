@@ -78,9 +78,9 @@ describe('scripts/typescript/package-lock.json OSV security overrides', () => {
     ({ packageName, minimum }) => {
       const versions = findPackageVersions(readLockfilePackages(), packageName);
       expect(versions.length).toBeGreaterThan(0);
-      expect(
-        versions.filter((version) => semver.lt(version, minimum)),
-      ).toEqual([]);
+      expect(versions.filter((version) => semver.lt(version, minimum))).toEqual(
+        [],
+      );
     },
   );
 
