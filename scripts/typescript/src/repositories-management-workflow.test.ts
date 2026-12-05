@@ -1026,6 +1026,7 @@ describe('repository-config fault tolerance across the fleet', () => {
     );
     expect(result.output).toContain(`  - ${privateNonForkRepository.name}`);
   });
+
 });
 
 describe('repository-config expected skips that can never succeed', () => {
@@ -2166,7 +2167,6 @@ describe('update-repos FILES_TO_SYNC', () => {
     });
     expect(notIgnoredFilePaths).toEqual([]);
   });
-
   test.each([
     { fileName: 'pnpm-lock.yaml', expectedStatus: 0 },
     { fileName: 'unformatted-control.yaml', expectedStatus: 1 },
@@ -2196,6 +2196,7 @@ describe('update-repos FILES_TO_SYNC', () => {
       }
     },
   );
+
 
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
@@ -2606,7 +2607,7 @@ describe('repository-config required contexts per repository variable', () => {
       ),
     ).toEqual([]);
   });
-  test('a repository without the variable whose stale open pull request lacks umino-job stays withheld', () => {
+  test("a repository without the variable whose stale open pull request lacks umino-job stays withheld", () => {
     const withheldContexts = 'umino-job';
     const result = runStepScriptsExpectingFailure({
       stepNames: [helperStepName, branchProtectionStepName],
