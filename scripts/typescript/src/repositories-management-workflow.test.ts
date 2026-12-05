@@ -2136,6 +2136,38 @@ describe('update-repos FILES_TO_SYNC', () => {
     expect(prettierIgnoreContent).toContain('*.sh');
   });
 
+  test('prettier ignores every file delivered by FILES_TO_SYNC', () => {
+    const { status, stdout } = runFilesToSyncArrayDeclaration();
+    expect(status).toBe(0);
+    const syncedFilePaths = stdout.split('\n').filter((line) => line !== '');
+    expect(syncedFilePaths.length).toBeGreaterThan(0);
+    const prettierBinaryPath = path.join(
+      __dirname,
+      '../node_modules/.bin/prettier',
+    );
+    const notIgnoredFilePaths = syncedFilePaths.filter((syncedFilePath) => {
+      const outcome = spawnSync(
+        prettierBinaryPath,
+        [
+          '--file-info',
+          syncedFilePath,
+          '--ignore-path',
+          path.join(repositoryRoot, '.prettierignore'),
+        ],
+        { encoding: 'utf8', cwd: repositoryRoot },
+      );
+      expect(outcome.status).toBe(0);
+      const fileInfo: unknown = JSON.parse(outcome.stdout);
+      return !(
+        typeof fileInfo === 'object' &&
+        fileInfo !== null &&
+        'ignored' in fileInfo &&
+        fileInfo.ignored === true
+      );
+    });
+    expect(notIgnoredFilePaths).toEqual([]);
+  });
+
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
