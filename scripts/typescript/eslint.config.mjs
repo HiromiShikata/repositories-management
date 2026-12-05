@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import tseslint from 'typescript-eslint';
 import eslintJs from '@eslint/js';
-import { importX } from 'eslint-plugin-import-x';
+import { createNodeResolver, importX } from 'eslint-plugin-import-x';
 import unusedImports from 'eslint-plugin-unused-imports';
 
 const gitignoreLines = readFileSync('.gitignore', 'utf8')
@@ -19,6 +19,11 @@ export default tseslint.config(
     plugins: {
       'import-x': importX,
       'unused-imports': unusedImports,
+    },
+    settings: {
+      'import-x/resolver-next': [
+        createNodeResolver({ extensions: ['.ts', '.tsx', '.js', '.mjs'] }),
+      ],
     },
     languageOptions: {
       parserOptions: {
