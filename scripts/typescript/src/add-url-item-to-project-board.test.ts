@@ -1,5 +1,5 @@
 import { spawnSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 
@@ -14,7 +14,7 @@ const runCase = (graphqlBody: string, graphqlStatus: string) => {
   );
   const binDirectory = path.join(directory, 'bin');
   const curlPath = path.join(binDirectory, 'curl');
-  require('fs').mkdirSync(binDirectory);
+  mkdirSync(binDirectory);
   writeFileSync(
     curlPath,
     `#!/usr/bin/env bash
