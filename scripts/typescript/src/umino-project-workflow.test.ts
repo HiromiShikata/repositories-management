@@ -1341,7 +1341,7 @@ describe('umino-project.yml workflow', () => {
   });
 });
 
-describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
+describe('umino-project.yml umino-job condition remains enabled with BOARD_AUTO_ADD', () => {
   const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
     fs.readFileSync(
       path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -1364,7 +1364,7 @@ describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
       caseName:
         'human-created issue opened in a repository whose board auto-adds issues',
       event: { ...humanIssueEvent, boardAutoAddVariable: 'true' },
-      expected: false,
+      expected: true,
     },
     {
       caseName:
@@ -1416,7 +1416,7 @@ describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
       expected: false,
     },
   ])(
-    'evaluates to $expected for $caseName',
+    'returns $expected for $caseName',
     ({
       event,
       expected,
