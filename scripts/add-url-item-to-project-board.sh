@@ -103,29 +103,37 @@ GRAPHQL_PAYLOAD=$(jq -n \
   --arg projectId "$PROJECT_V2_ID" \
   '{"query": "mutation($contentId: ID!, $projectId: ID!) { addProjectV2ItemById(input: { contentId: $contentId, projectId: $projectId }) { item { id } } }", "variables": {"contentId": $nodeId, "projectId": $projectId}}')
 
-RESPONSE=$(curl -s -X POST \
+RAW_RESPONSE=$(curl -s -w '\n%{http_code}' -X POST \
   -H "Authorization: bearer $GH_TOKEN" \
   -H "Content-Type: application/json" \
   https://api.github.com/graphql \
   -d "$GRAPHQL_PAYLOAD")
+HTTP_STATUS="${RAW_RESPONSE##*$'\n'}"
+RESPONSE="${RAW_RESPONSE%$'\n'*}"
 echo "$RESPONSE"
 
+case "$HTTP_STATUS" in
+  2[0-9][0-9]) ;;
+  *) echo "GraphQL request failed with HTTP status $HTTP_STATUS" >&2; exit 1 ;;
+esac
+
 if ! echo "$RESPONSE" | jq '.' > /dev/null 2>&1; then
-  echo "Non-JSON response received"
+  echo "Non-JSON response received" >&2
   exit 1
 fi
 
 if echo "$RESPONSE" | jq -e '.errors' > /dev/null; then
-  echo "GraphQL error occurred"
+  echo "GraphQL error occurred" >&2
+  exit 1
+fi
+
+ITEM_ID=$(echo "$RESPONSE" | jq -r '.data.addProjectV2ItemById.item.id')
+if [ -z "$ITEM_ID" ] || [ "$ITEM_ID" = "null" ]; then
+  echo "No project item id returned" >&2
   exit 1
 fi
 
 if [ "$SET_STATUS_WHEN_ADDED_BY_URL" = "true" ]; then
-  ITEM_ID=$(echo "$RESPONSE" | jq -r '.data.addProjectV2ItemById.item.id')
-  if [ -z "$ITEM_ID" ] || [ "$ITEM_ID" = "null" ]; then
-    echo "No project item id returned, cannot set status"
-    exit 1
-  fi
 
   STATUS_PAYLOAD=$(jq -n \
     --arg projectId "$PROJECT_V2_ID" \

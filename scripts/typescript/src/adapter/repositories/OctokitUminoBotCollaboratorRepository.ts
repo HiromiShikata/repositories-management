@@ -23,11 +23,19 @@ export class OctokitUminoBotCollaboratorRepository implements UminoBotCollaborat
   }
 
   async listNonArchivedRepositoryNames(): Promise<string[]> {
+    const parameters = {
+      affiliation: 'owner' as const,
+      visibility: 'all' as const,
+      per_page: 100,
+    };
+    await this.ownerOctokit.rest.repos.listForAuthenticatedUser(parameters);
     const repos = await this.ownerOctokit.paginate(
-      this.ownerOctokit.rest.repos.listForUser,
-      { username: this.owner, per_page: 100 },
+      this.ownerOctokit.rest.repos.listForAuthenticatedUser,
+      parameters,
     );
-    return repos.filter((repo) => !repo.archived).map((repo) => repo.name);
+    return repos
+      .filter((repo) => repo.owner?.login === this.owner && !repo.archived)
+      .map((repo) => repo.name);
   }
 
   async inviteAsWriteCollaborator(repoName: string): Promise<InviteResult> {
