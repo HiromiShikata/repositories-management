@@ -2167,6 +2167,35 @@ describe('update-repos FILES_TO_SYNC', () => {
     });
     expect(notIgnoredFilePaths).toEqual([]);
   });
+  test.each([
+    { fileName: 'pnpm-lock.yaml', expectedStatus: 0 },
+    { fileName: 'unformatted-control.yaml', expectedStatus: 1 },
+  ])(
+    'prettier --check on a downstream-style tree with an unformatted $fileName exits $expectedStatus under the synced .prettierignore',
+    ({ fileName, expectedStatus }) => {
+      const downstreamDirectory = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'prettierignore-downstream-'),
+      );
+      try {
+        fs.copyFileSync(
+          path.join(repositoryRoot, '.prettierignore'),
+          path.join(downstreamDirectory, '.prettierignore'),
+        );
+        fs.writeFileSync(
+          path.join(downstreamDirectory, fileName),
+          "lockfileVersion: '9.0'\nimporters:\n    .:   {}\n",
+        );
+        const outcome = spawnSync(
+          path.join(__dirname, '../node_modules/.bin/prettier'),
+          ['--check', '.'],
+          { encoding: 'utf8', cwd: downstreamDirectory },
+        );
+        expect(outcome.status).toBe(expectedStatus);
+      } finally {
+        fs.rmSync(downstreamDirectory, { recursive: true, force: true });
+      }
+    },
+  );
 
   test('.github/dependabot.yml is no longer listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
