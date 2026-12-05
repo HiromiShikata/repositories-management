@@ -52,6 +52,7 @@ type PullRequestEntry = {
   headRef: string;
   headRepositoryFullName?: string;
   checkRuns: CheckRunEntry[];
+  checkRunPages?: CheckRunEntry[][];
 };
 
 const ghStubSource = `#!/usr/bin/env bash
@@ -74,10 +75,10 @@ if [ "\${1:-}" = "api" ]; then
   repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/.*#\\1#')"
   case "$endpoint" in
     */check-runs*)
-      pull_request_number="$(printf '%s' "$endpoint" | sed -E 's#.*-pull-request-([0-9]+)/check-runs.*#\\1#')"
+      pull_request_number="$(printf '%s' "$endpoint" | sed -E 's#.*/commits/[^/]*-pull-request-([0-9]+)/check-runs.*#\\1#')"
       jq -c --arg repository "$repository" --argjson number "$pull_request_number" \\
-        '{check_runs: (((.[$repository] // []) | map(select(.number == $number)) | .[0].checkRuns) // [])}' \\
-        "$STUB_OPEN_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
+        '((.[$repository] // []) | map(select(.number == $number)) | .[0] // {}) as $pull_request | (($pull_request.checkRunPages // [$pull_request.checkRuns // []])[] | {check_runs: .})' \\
+        "$STUB_OPEN_PULL_REQUESTS_JSON"
       exit 0
       ;;
     */pulls/*)
@@ -129,6 +130,7 @@ const runStep = (
   const workingDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'dependency-pull-request-approval-'),
   );
+  const repositoryRoot = path.resolve(__dirname, '../../..');
   const binaryDirectory = path.join(workingDirectory, 'bin');
   fs.mkdirSync(binaryDirectory);
   fs.writeFileSync(path.join(binaryDirectory, 'gh'), ghStubSource, {
@@ -154,6 +156,7 @@ const runStep = (
       STUB_OPEN_PULL_REQUESTS_JSON: openPullRequestsPath,
       STUB_ORGANIZATION_NAME: organizationName,
       STUB_AUTO_MERGE_REFUSED_URLS: autoMergeRefusedUrls.join(' '),
+      GITHUB_WORKSPACE: repositoryRoot,
     },
   });
   const log = fs
@@ -299,6 +302,32 @@ describe('repositories-management dependency pull request approval step', () => 
         (line) =>
           line.startsWith('pr ') &&
           line.includes(pullRequestUrl('active-repository', 15)),
+      ).length,
+    ).toBe(0);
+  });
+
+  test('leaves a pull request untouched when a failing check run is on a later page', () => {
+    const paginatedPullRequests: Record<string, PullRequestEntry[]> = {
+      'active-repository': [
+        {
+          number: 19,
+          login: 'hs-bot-gh-app[bot]',
+          headRef: 'project-common/update-common-files-20260904000000',
+          checkRuns: [],
+          checkRunPages: [
+            successfulCheckRuns,
+            [{ name: 'test', status: 'completed', conclusion: 'failure' }],
+          ],
+        },
+      ],
+    };
+    const result = runStep(repositories, paginatedPullRequests);
+    expect(result.status).toBe(0);
+    expect(
+      result.log.filter(
+        (line) =>
+          line.startsWith('pr ') &&
+          line.includes(pullRequestUrl('active-repository', 19)),
       ).length,
     ).toBe(0);
   });
