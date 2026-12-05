@@ -1,5 +1,10 @@
 import { spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 
@@ -19,14 +24,16 @@ const runCase = (
   );
   const binDirectory = path.join(directory, 'bin');
   const curlPath = path.join(binDirectory, 'curl');
+  const graphqlCallCounterPath = path.join(directory, 'graphql-call-counter');
   mkdirSync(binDirectory);
+  writeFileSync(graphqlCallCounterPath, '0');
   writeFileSync(
     curlPath,
     `#!/usr/bin/env bash
 set -e
 url=""
 has_write=false
-graphql_call=0
+graphql_call_counter_path='${graphqlCallCounterPath}'
 for arg in "$@"; do
   [ "$arg" = "-w" ] && has_write=true
   [[ "$arg" == https://api.github.com/graphql ]] && url="$arg"
@@ -34,7 +41,9 @@ done
 if [[ "$*" == *"/actions/variables/"* ]]; then
   if [ -n '${statusUpdateBody ?? ''}' ]; then printf '{"value":"VALUE"}\\n200'; else printf '{"message":"not found"}\\n404'; fi
 elif [ "$url" = "https://api.github.com/graphql" ]; then
+  graphql_call=$(cat "$graphql_call_counter_path")
   graphql_call=$((graphql_call + 1))
+  printf '%s' "$graphql_call" > "$graphql_call_counter_path"
   if [ "$graphql_call" -eq 1 ]; then
     if $has_write; then printf '%s\\n%s' '${graphqlBody}' '${graphqlStatus}'; else printf '%s' '${graphqlBody}'; fi
   elif $has_write; then
