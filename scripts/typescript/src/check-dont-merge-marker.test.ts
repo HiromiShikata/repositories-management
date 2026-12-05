@@ -17,7 +17,7 @@ const CHECK_SCRIPT = path.join(
 
 type Fixture = {
   relativePath: string;
-  content: string;
+  content: string | Buffer;
 };
 
 type TestCase = {
@@ -167,6 +167,17 @@ describe('marker check script', () => {
       ],
       expectedStatus: 1,
       expectedOutputPath: 'src/example.test.ts',
+    },
+    {
+      name: 'reports a marker in a file containing NUL bytes',
+      fixtures: [
+        {
+          relativePath: 'src/binary.dat',
+          content: Buffer.from(`prefix\0${marker}\0suffix\n`),
+        },
+      ],
+      expectedStatus: 1,
+      expectedOutputPath: 'src/binary.dat',
     },
   ];
 

@@ -212,10 +212,13 @@ const isUnknownArray = (value: unknown): value is unknown[] =>
 
 const extractParsedWorkflowIfExpressionText = (
   workflowContent: string,
-  target: { kind: 'job'; name: string } | { kind: 'step'; name: string } | {
-    kind: 'step';
-    runIncludes: string;
-  },
+  target:
+    | { kind: 'job'; name: string }
+    | { kind: 'step'; name: string }
+    | {
+        kind: 'step';
+        runIncludes: string;
+      },
 ): string => {
   const workflow: unknown = yaml.load(workflowContent);
   if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
@@ -293,6 +296,16 @@ describe('umino-project.yml workflow', () => {
       );
 
       expect(conditionResult).toBe(true);
+    });
+
+    test('runs for an opened issue when board auto-add is enabled for a non-Bot author', () => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, {
+          ...baseSimulatedEvent,
+          boardAutoAddVariable: 'true',
+          issueAuthorType: 'User',
+        }),
+      ).toBe(true);
     });
 
     test('excludes dependabot[bot] actor', () => {
@@ -454,6 +467,40 @@ describe('umino-project.yml workflow', () => {
         }).toEqual({ variableUnset: true, variableTrue: true });
       },
     );
+
+    test('keeps issue assignment enabled while board steps are skipped for board auto-add', () => {
+      const boardStepNames = [
+        'Select project board',
+        'Fetch add-project-board-item script',
+        'Install add-project-board-item dependencies',
+        'Move issue to ${{ env.awaiting_workspace }}',
+      ];
+      const event = {
+        ...baseSimulatedEvent,
+        boardAutoAddVariable: 'true',
+        issueAuthorType: 'User',
+      };
+      for (const name of boardStepNames) {
+        expect(
+          evaluateIfConditionForSimulatedEvent(
+            extractParsedWorkflowIfExpressionText(workflowContent, {
+              kind: 'step',
+              name,
+            }),
+            event,
+          ),
+        ).toBe(false);
+      }
+      expect(
+        evaluateIfConditionForSimulatedEvent(
+          extractParsedWorkflowIfExpressionText(workflowContent, {
+            kind: 'step',
+            name: 'Auto assign issue to owner',
+          }),
+          event,
+        ),
+      ).toBe(true);
+    });
   });
 
   describe('Generate hs-bot-gh-ap installation token step condition', () => {
@@ -495,15 +542,17 @@ describe('umino-project.yml workflow', () => {
         pullRequestHeadRepository: 'OtherOwner/some-repo',
         expected: false,
       },
-      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map((actor) => ({
-        name: `pull_request event by ${actor}`,
-        eventName: 'pull_request',
-        action: 'opened',
-        actor,
-        repository: 'HiromiShikata/some-repo',
-        pullRequestHeadRepository: 'HiromiShikata/some-repo',
-        expected: false,
-      })),
+      ...['dependabot[bot]', 'renovate[bot]', 'app/dependabot'].map(
+        (actor) => ({
+          name: `pull_request event by ${actor}`,
+          eventName: 'pull_request',
+          action: 'opened',
+          actor,
+          repository: 'HiromiShikata/some-repo',
+          pullRequestHeadRepository: 'HiromiShikata/some-repo',
+          expected: false,
+        }),
+      ),
     ];
 
     test.each(eventCases)('$name evaluates to $expected', (eventCase) => {
@@ -511,7 +560,8 @@ describe('umino-project.yml workflow', () => {
         evaluateIfConditionForSimulatedEvent(appTokenIfCondition, {
           eventName: eventCase.eventName,
           issueState: eventCase.eventName === 'issues' ? 'open' : null,
-          pullRequestState: eventCase.eventName === 'pull_request' ? 'open' : null,
+          pullRequestState:
+            eventCase.eventName === 'pull_request' ? 'open' : null,
           action: eventCase.action,
           actor: eventCase.actor,
           repository: eventCase.repository,
@@ -530,10 +580,11 @@ describe('umino-project.yml workflow', () => {
   });
 
   describe('Fail when a pull request check failed step condition', () => {
-    const pullRequestCheckGateIfCondition = extractParsedWorkflowIfExpressionText(
-      workflowContent,
-      { kind: 'step', name: 'Fail when a pull request check failed' },
-    );
+    const pullRequestCheckGateIfCondition =
+      extractParsedWorkflowIfExpressionText(workflowContent, {
+        kind: 'step',
+        name: 'Fail when a pull request check failed',
+      });
     const baseSimulatedEvent: SimulatedGithubEvent = {
       eventName: 'pull_request',
       issueState: null,
@@ -579,21 +630,26 @@ describe('umino-project.yml workflow', () => {
     ];
     const pullRequestActions = ['opened', 'reopened', 'edited', 'synchronize'];
 
-    test.each(gitleaksStepNames.flatMap((stepName) =>
-      pullRequestActions.flatMap((action) =>
-        [undefined, 'false'].map((pullRequestChecksInRepositoryCi) => ({
-          stepName,
-          action,
-          pullRequestChecksInRepositoryCi,
-        })),
+    test.each(
+      gitleaksStepNames.flatMap((stepName) =>
+        pullRequestActions.flatMap((action) =>
+          [undefined, 'false'].map((pullRequestChecksInRepositoryCi) => ({
+            stepName,
+            action,
+            pullRequestChecksInRepositoryCi,
+          })),
+        ),
       ),
-    ))(
+    )(
       '$stepName runs on pull_request $action when repository CI variable is $pullRequestChecksInRepositoryCi',
       ({ stepName, action, pullRequestChecksInRepositoryCi }) => {
-        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
-          kind: 'step',
-          name: stepName,
-        });
+        const condition = extractParsedWorkflowIfExpressionText(
+          workflowContent,
+          {
+            kind: 'step',
+            name: stepName,
+          },
+        );
 
         expect(
           evaluateIfConditionForSimulatedEvent(condition, {
@@ -613,10 +669,13 @@ describe('umino-project.yml workflow', () => {
     test.each(gitleaksStepNames)(
       '%s skips when repository CI variable is true',
       (stepName) => {
-        const condition = extractParsedWorkflowIfExpressionText(workflowContent, {
-          kind: 'step',
-          name: stepName,
-        });
+        const condition = extractParsedWorkflowIfExpressionText(
+          workflowContent,
+          {
+            kind: 'step',
+            name: stepName,
+          },
+        );
 
         expect(
           evaluateIfConditionForSimulatedEvent(condition, {
@@ -633,7 +692,6 @@ describe('umino-project.yml workflow', () => {
       },
     );
   });
-
 
   describe('Check linked issues in pull request description step condition', () => {
     const checkJobIfCondition = extractParsedWorkflowIfExpressionText(
@@ -658,7 +716,9 @@ describe('umino-project.yml workflow', () => {
     ];
 
     test.each(linkedIssuesStepIds)('%s skips fork pull requests', (stepId) => {
-      const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+      const stepCondition = String(
+        extractParsedWorkflowStep(workflowContent, stepId).if,
+      );
       expect(
         evaluateIfConditionForSimulatedEvent(stepCondition, {
           ...baseSimulatedEvent,
@@ -671,7 +731,9 @@ describe('umino-project.yml workflow', () => {
       'all linked-issues steps run for same-repository %s pull requests',
       (action) => {
         for (const stepId of linkedIssuesStepIds) {
-          const stepCondition = String(extractParsedWorkflowStep(workflowContent, stepId).if);
+          const stepCondition = String(
+            extractParsedWorkflowStep(workflowContent, stepId).if,
+          );
           expect(
             evaluateIfConditionForSimulatedEvent(stepCondition, {
               ...baseSimulatedEvent,
@@ -1279,7 +1341,7 @@ describe('umino-project.yml workflow', () => {
   });
 });
 
-describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
+describe('umino-project.yml umino-job condition remains enabled with BOARD_AUTO_ADD', () => {
   const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
     fs.readFileSync(
       path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -1302,7 +1364,7 @@ describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
       caseName:
         'human-created issue opened in a repository whose board auto-adds issues',
       event: { ...humanIssueEvent, boardAutoAddVariable: 'true' },
-      expected: false,
+      expected: true,
     },
     {
       caseName:
@@ -1354,7 +1416,7 @@ describe('umino-project.yml umino-job condition with BOARD_AUTO_ADD', () => {
       expected: false,
     },
   ])(
-    'evaluates to $expected for $caseName',
+    'returns $expected for $caseName',
     ({
       event,
       expected,
