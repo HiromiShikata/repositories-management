@@ -65,8 +65,6 @@ jobs:
             "scripts/check-dont-merge-marker.sh"
             "scripts/pull-request-commit-lint.sh"
             "scripts/add-url-item-to-project-board.sh"
-            "scripts/workflow-check-runs-state.sh"
-            "scripts/is-whitespace-or-quote-only-diff.sh"
             ".github/workflows/api-created_issue_pr.yml"
             ".github/workflows/ci-failure-issue-creator.yml"
             "scripts/ci-fetch-check-run-details.sh"
