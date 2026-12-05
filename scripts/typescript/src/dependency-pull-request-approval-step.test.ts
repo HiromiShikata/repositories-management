@@ -50,6 +50,7 @@ type PullRequestEntry = {
   number: number;
   login: string;
   headRef: string;
+  headRepositoryFullName?: string;
   checkRuns: CheckRunEntry[];
 };
 
@@ -88,7 +89,7 @@ if [ "\${1:-}" = "api" ]; then
       ;;
     */pulls*)
       jq -c --arg repository "$repository" --arg organization "$STUB_ORGANIZATION_NAME" \\
-        '(.[$repository] // []) | map({user: {login: .login}, head: {ref: .headRef}, html_url: ("https://github.com/" + $organization + "/" + $repository + "/pull/" + (.number | tostring))})' \\
+        '(.[$repository] // []) | map({user: {login: .login}, head: {ref: .headRef, repo: {full_name: (.headRepositoryFullName // ($organization + "/" + $repository))}}, html_url: ("https://github.com/" + $organization + "/" + $repository + "/pull/" + (.number | tostring))})' \\
         "$STUB_OPEN_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
       exit 0
       ;;
@@ -256,14 +257,15 @@ describe('repositories-management dependency pull request approval step', () => 
     ).toBe(0);
   });
 
-  test('approves and merges a common file sync pull request regardless of its author login', () => {
+  test('leaves a common file sync branch pull request authored by a login other than the sync bot untouched', () => {
     const result = runStep(repositories, openPullRequests);
-    expect(result.log).toContain(
-      `pr review --approve ${pullRequestUrl('active-repository', 18)}`,
-    );
-    expect(result.log).toContain(
-      `pr merge --auto --squash ${pullRequestUrl('active-repository', 18)}`,
-    );
+    expect(
+      result.log.filter(
+        (line) =>
+          line.startsWith('pr ') &&
+          line.includes(pullRequestUrl('active-repository', 18)),
+      ).length,
+    ).toBe(0);
   });
 
   test('enables auto merge on every pull request it approves', () => {
@@ -331,6 +333,41 @@ describe('repositories-management dependency pull request approval step', () => 
           line.includes(pullRequestUrl('active-repository', 13)),
       ).length,
     ).toBe(0);
+  });
+
+  test('leaves a common file sync pull request from a forked repository untouched', () => {
+    const forkedPullRequests: Record<string, PullRequestEntry[]> = {
+      'active-repository': [
+        {
+          number: 31,
+          login: 'hs-bot-gh-app[bot]',
+          headRef: 'project-common/update-common-files-20260902000000',
+          headRepositoryFullName: 'forking-user/active-repository',
+          checkRuns: successfulCheckRuns,
+        },
+        {
+          number: 32,
+          login: 'hs-bot-gh-app[bot]',
+          headRef: 'project-common/update-common-files-20260903000000',
+          checkRuns: successfulCheckRuns,
+        },
+      ],
+    };
+    const result = runStep(repositories, forkedPullRequests);
+    expect(result.status).toBe(0);
+    expect(
+      result.log.filter(
+        (line) =>
+          line.startsWith('pr ') &&
+          line.includes(pullRequestUrl('active-repository', 31)),
+      ).length,
+    ).toBe(0);
+    expect(result.log).toContain(
+      `pr review --approve ${pullRequestUrl('active-repository', 32)}`,
+    );
+    expect(result.log).toContain(
+      `pr merge --auto --squash ${pullRequestUrl('active-repository', 32)}`,
+    );
   });
 
   test('skips archived repositories', () => {
