@@ -1473,7 +1473,10 @@ describe('umino-project.yml umino-job skips issues the owner was auto-assigned',
     {
       caseName:
         'human-created issue opened in a board-auto-add repository, assigned only to another user',
-      event: { ...humanOpenedIssueEvent, issueAssigneeLogins: ['someone-else'] },
+      event: {
+        ...humanOpenedIssueEvent,
+        issueAssigneeLogins: ['someone-else'],
+      },
       expected: true,
     },
     {
