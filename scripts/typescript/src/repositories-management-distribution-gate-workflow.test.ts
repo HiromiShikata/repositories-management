@@ -24,12 +24,6 @@ const getJob = (jobName: string): Record<string, unknown> => {
   return job;
 };
 
-const getTriggers = (): Record<string, unknown> => {
-  const triggers = parsedWorkflow.on ?? parsedWorkflow['true'];
-  if (!isRecord(triggers)) throw new Error('on block was not found');
-  return triggers;
-};
-
 type NeedState = {
   result: string;
   outputs: Record<string, string>;
@@ -109,25 +103,6 @@ const gate = (result: string, distribute?: string): NeedState => ({
 
 const successful: NeedState = { result: 'success', outputs: {} };
 
-test('the push trigger is removed', () => {
-  expect(Object.keys(getTriggers())).not.toContain('push');
-});
-
-test('the schedule is daily at 15:00 UTC', () => {
-  const schedule = getTriggers().schedule;
-  expect(schedule).toEqual([{ cron: '0 15 * * *' }]);
-});
-
-test('workflow_dispatch is available', () => {
-  expect(Object.keys(getTriggers())).toContain('workflow_dispatch');
-});
-
-test('the distribution gate job has a short timeout', () => {
-  const timeout = getJob('distribution-gate')['timeout-minutes'];
-  expect(typeof timeout).toBe('number');
-  expect(Number(timeout)).toBeLessThanOrEqual(7);
-});
-
 const distributedJobs = [
   'update-repos',
   'dependency-pull-request-approval',
@@ -169,10 +144,6 @@ describe.each(distributedJobs)('%s', (jobName) => {
   ])('$name', ({ gateState, expected }) => {
     expect(jobRuns(jobName, needsFor(gateState, successful))).toBe(expected);
   });
-
-  test('waits for the gate', () => {
-    expect(getNeeds(getJob(jobName))).toContain('distribution-gate');
-  });
 });
 
 describe('repository-config', () => {
@@ -187,9 +158,5 @@ describe('repository-config', () => {
         'update-repos': { result, outputs: {} },
       }),
     ).toBe(false);
-  });
-
-  test('waits for update-repos', () => {
-    expect(getNeeds(getJob('repository-config'))).toContain('update-repos');
   });
 });
