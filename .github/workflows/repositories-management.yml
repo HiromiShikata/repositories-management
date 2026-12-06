@@ -6,15 +6,7 @@ concurrency:
 
 on:
   schedule:
-    - cron: '0 15 * * 1'
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/**'
-      - '.github/dependabot.yml'
-      - 'labels.yaml'
-      - 'renovate.json'
+    - cron: '0 15 * * *'
   workflow_dispatch:
 
 env:
@@ -24,7 +16,33 @@ permissions:
   contents: read
 
 jobs:
+  distribution-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      distribute: ${{ steps.decide.outputs.distribute }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether to distribute
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_EVENT_NAME: ${{ github.event_name }}
+          GATE_REPOSITORY: ${{ github.repository }}
+        run: scripts/workflow-distribution-gate.sh
+
   update-repos:
+    needs: distribution-gate
+    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     env:
       GH_BOT_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -160,6 +178,8 @@ jobs:
           done
 
   dependency-pull-request-approval:
+    needs: distribution-gate
+    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
@@ -191,6 +211,8 @@ jobs:
           done
 
   label-sync:
+    needs: distribution-gate
+    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -215,6 +237,8 @@ jobs:
           done
 
   secrets-sync:
+    needs: distribution-gate
+    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
@@ -243,7 +267,8 @@ jobs:
           done
 
   repository-config:
-    needs: update-repos
+    needs: [distribution-gate, update-repos]
+    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
