@@ -28,10 +28,10 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/semver": "^7.8.0",
     "check-node-version": "^4.2.1",
-    "commitlint": "^21.2.4",
+    "commitlint": "^21.3.0",
     "conventional-changelog-conventionalcommits": "^10.4.1",
     "eslint": "^10.15.0",
     "eslint-plugin-import-x": "^4.18.1",
@@ -52,14 +52,14 @@
     "tsx": "4.23.15"
   },
   "overrides": {
-    "brace-expansion": "5.0.12",
+    "brace-expansion": "5.1.0",
     "picomatch@>=4.0.0 <4.0.4": "4.0.4",
-    "ip-address": "10.7.4",
+    "ip-address": "10.7.7",
     "axios@>=1.0.0 <1.20.0": "1.20.0",
     "undici@>=7.24.1 <7.29.1": "7.29.1",
     "handlebars@>=4.0.0 <=4.7.9": "4.7.10",
-    "npm": "12.2.1",
-    "basic-ftp": "6.2.3",
+    "npm": "12.2.3",
+    "basic-ftp": "6.2.6",
     "@actions/http-client": {
       "undici": "6.28.1"
     },
