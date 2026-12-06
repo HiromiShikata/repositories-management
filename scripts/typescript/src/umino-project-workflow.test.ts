@@ -125,6 +125,7 @@ type SimulatedGithubEvent = {
   pullRequestChecksInRepositoryCi?: string;
   boardAutoAddVariable?: string;
   issueAuthorType?: string;
+  issueAssigneeLogins?: string[];
 };
 
 const substituteGithubEventIdentifiers = (
@@ -175,6 +176,11 @@ const substituteGithubEventIdentifiers = (
         ? 'null'
         : JSON.stringify(event.issueAuthorType),
     )
+    .replace(
+      /github\.event\.issue\.assignees\.\*\.login/g,
+      JSON.stringify(event.issueAssigneeLogins ?? []),
+    )
+    .replace(/contains\((\[[^\]]*\]), ('[^']*')\)/g, '$1.includes($2)')
     .replace(/always\(\)/g, 'true');
 
 const isBooleanValue = (value: unknown): value is boolean =>
@@ -1414,6 +1420,100 @@ describe('umino-project.yml umino-job condition remains enabled with BOARD_AUTO_
       caseName: 'labeled issue event in a repository without the variable',
       event: { ...humanIssueEvent, action: 'labeled' },
       expected: false,
+    },
+  ])(
+    'returns $expected for $caseName',
+    ({
+      event,
+      expected,
+    }: {
+      event: SimulatedGithubEvent;
+      expected: boolean;
+    }) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, event),
+      ).toBe(expected);
+    },
+  );
+});
+
+describe('umino-project.yml umino-job skips issues the owner was auto-assigned', () => {
+  const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
+    fs.readFileSync(
+      path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
+      'utf8',
+    ),
+    { kind: 'job', name: 'umino-job' },
+  );
+  const humanOpenedIssueEvent: SimulatedGithubEvent = {
+    eventName: 'issues',
+    issueState: 'open',
+    pullRequestState: null,
+    action: 'opened',
+    repository: 'HiromiShikata/some-repo',
+    actor: 'HiromiShikata',
+    issueAuthorType: 'User',
+    boardAutoAddVariable: 'true',
+    issueAssigneeLogins: ['HiromiShikata'],
+  };
+
+  test.each([
+    {
+      caseName:
+        'human-created issue opened in a board-auto-add repository, already assigned to the owner',
+      event: humanOpenedIssueEvent,
+      expected: false,
+    },
+    {
+      caseName:
+        'human-created issue opened in a board-auto-add repository, not assigned to anyone',
+      event: { ...humanOpenedIssueEvent, issueAssigneeLogins: [] },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue opened in a board-auto-add repository, assigned only to another user',
+      event: { ...humanOpenedIssueEvent, issueAssigneeLogins: ['someone-else'] },
+      expected: true,
+    },
+    {
+      caseName:
+        'bot-created issue opened in a board-auto-add repository, assigned to the owner',
+      event: {
+        ...humanOpenedIssueEvent,
+        actor: 'github-actions[bot]',
+        issueAuthorType: 'Bot',
+      },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue reopened in a board-auto-add repository, assigned to the owner',
+      event: { ...humanOpenedIssueEvent, action: 'reopened' },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue opened in a repository without the variable, assigned to the owner',
+      event: { ...humanOpenedIssueEvent, boardAutoAddVariable: undefined },
+      expected: true,
+    },
+    {
+      caseName:
+        'human-created issue opened when the variable is false, assigned to the owner',
+      event: { ...humanOpenedIssueEvent, boardAutoAddVariable: 'false' },
+      expected: true,
+    },
+    {
+      caseName:
+        'pull request opened in a board-auto-add repository, with the owner as assignee',
+      event: {
+        ...humanOpenedIssueEvent,
+        eventName: 'pull_request',
+        issueState: null,
+        pullRequestState: 'open',
+      },
+      expected: true,
     },
   ])(
     'returns $expected for $caseName',
