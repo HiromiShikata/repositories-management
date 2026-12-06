@@ -42,7 +42,12 @@ jobs:
        github.actor != 'app/dependabot' &&
        github.event.action != 'labeled' &&
        github.event_name == 'issues' &&
-       (github.event.action == 'opened' || github.event.action == 'reopened'))
+       (github.event.action == 'opened' || github.event.action == 'reopened') &&
+       !(github.event_name == 'issues' &&
+         github.event.action == 'opened' &&
+         vars.BOARD_AUTO_ADD == 'true' &&
+         github.event.issue.user.type != 'Bot' &&
+         contains(github.event.issue.assignees.*.login, 'HiromiShikata')))
     runs-on: ubuntu-slim
     permissions:
       contents: read
