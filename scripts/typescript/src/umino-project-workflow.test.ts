@@ -116,6 +116,7 @@ const runClearNextActionDateStep = (
 type SimulatedGithubEvent = {
   eventName: string;
   issueState: string | null;
+  liveIssueState?: string | null;
   pullRequestState: string | null;
   action: string;
   repository?: string;
@@ -135,6 +136,14 @@ const substituteGithubEventIdentifiers = (
   expressionText
     .replace(/github\.event_name/g, JSON.stringify(event.eventName))
     .replace(/github\.event\.issue\.state/g, JSON.stringify(event.issueState))
+    .replace(
+      /steps\.live-issue-state\.outputs\.state/g,
+      JSON.stringify(
+        event.liveIssueState === undefined
+          ? event.issueState
+          : event.liveIssueState,
+      ),
+    )
     .replace(
       /github\.event\.pull_request\.state/g,
       JSON.stringify(event.pullRequestState),
@@ -1669,4 +1678,300 @@ describe('umino-project.yml umino-job pull request condition with PULL_REQUEST_C
       ).toBe(expected);
     },
   );
+});
+
+describe('umino-project.yml live issue state gate', () => {
+  const workflowContent = fs.readFileSync(
+    path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
+    'utf8',
+  );
+
+  type StepTarget = Parameters<typeof extractParsedWorkflowIfExpressionText>[1];
+
+  const issuePathSteps: { label: string; target: StepTarget }[] = [
+    {
+      label: 'Select project board',
+      target: { kind: 'step', name: 'Select project board' },
+    },
+    {
+      label: 'Fetch add-project-board-item script',
+      target: { kind: 'step', name: 'Fetch add-project-board-item script' },
+    },
+    {
+      label: 'Install add-project-board-item dependencies',
+      target: {
+        kind: 'step',
+        name: 'Install add-project-board-item dependencies',
+      },
+    },
+    {
+      label: 'Move issue to Awaiting Workspace',
+      target: {
+        kind: 'step',
+        name: 'Move issue to ${{ env.awaiting_workspace }}',
+      },
+    },
+    {
+      label: 'clear field',
+      target: { kind: 'step', runIncludes: 'CLEAR_FIELD_ID' },
+    },
+  ];
+
+  const getUminoJobSteps = (): Record<string, unknown>[] => {
+    const workflow: unknown = yaml.load(workflowContent);
+    if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+      throw new Error('workflow has no jobs map');
+    }
+    const uminoJob = workflow.jobs['umino-job'];
+    if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
+      throw new Error('umino-job has no steps list');
+    }
+    return uminoJob.steps.filter(isRecord);
+  };
+
+  const ifExpressionOfStepWithUses = (
+    usesPrefix: string,
+    occurrence: number,
+  ): string => {
+    const matches = getUminoJobSteps().filter(
+      (step) =>
+        typeof step.uses === 'string' && step.uses.startsWith(usesPrefix),
+    );
+    const expression = matches[occurrence]?.if;
+    if (typeof expression !== 'string') {
+      throw new Error(`no if expression for ${usesPrefix} #${occurrence}`);
+    }
+    return expression;
+  };
+
+  const issueEvent = (
+    action: string,
+    liveIssueState: string,
+  ): SimulatedGithubEvent => ({
+    eventName: 'issues',
+    issueState: 'open',
+    liveIssueState,
+    pullRequestState: null,
+    action,
+    repository: 'HiromiShikata/some-repo',
+    actor: 'HiromiShikata',
+  });
+
+  const issuePathConditions: { name: string; expression: () => string }[] = [
+    ...issuePathSteps.map(({ label, target }) => ({
+      name: label,
+      expression: () =>
+        extractParsedWorkflowIfExpressionText(workflowContent, target),
+    })),
+    {
+      name: 'actions/checkout (issue path)',
+      expression: () => ifExpressionOfStepWithUses('actions/checkout@', 0),
+    },
+    {
+      name: 'actions/setup-node (issue path)',
+      expression: () => ifExpressionOfStepWithUses('actions/setup-node@', 0),
+    },
+  ];
+
+  describe.each(issuePathConditions)(
+    'issue-path step "$name"',
+    ({ expression }) => {
+      test.each([
+        { action: 'reopened', live: 'closed', stale: 'open', expected: false },
+        { action: 'opened', live: 'closed', stale: 'open', expected: false },
+        { action: 'reopened', live: 'open', stale: 'closed', expected: true },
+        { action: 'reopened', live: 'open', stale: 'open', expected: true },
+        { action: 'opened', live: 'open', stale: 'open', expected: true },
+      ])(
+        'action=$action live=$live payload=$stale -> $expected',
+        ({ action, live, stale, expected }) => {
+          expect(
+            evaluateIfConditionForSimulatedEvent(expression(), {
+              ...issueEvent(action, live),
+              issueState: stale,
+            }),
+          ).toBe(expected);
+        },
+      );
+
+      test('never runs for a pull_request event', () => {
+        expect(
+          evaluateIfConditionForSimulatedEvent(expression(), {
+            eventName: 'pull_request',
+            issueState: null,
+            liveIssueState: null,
+            pullRequestState: 'open',
+            action: 'opened',
+            repository: 'HiromiShikata/some-repo',
+            actor: 'HiromiShikata',
+          }),
+        ).toBe(false);
+      });
+    },
+  );
+
+  describe('Auto assign issue to owner', () => {
+    const expression = (): string =>
+      extractParsedWorkflowIfExpressionText(workflowContent, {
+        kind: 'step',
+        name: 'Auto assign issue to owner',
+      });
+
+    test.each([
+      { action: 'opened', live: 'closed', expected: false },
+      { action: 'opened', live: 'open', expected: true },
+      { action: 'reopened', live: 'open', expected: false },
+    ])(
+      'action=$action live=$live -> $expected',
+      ({ action, live, expected }) => {
+        expect(
+          evaluateIfConditionForSimulatedEvent(
+            expression(),
+            issueEvent(action, live),
+          ),
+        ).toBe(expected);
+      },
+    );
+  });
+
+  describe('Read live issue state step', () => {
+    const findStep = (): Record<string, unknown> =>
+      extractParsedWorkflowStep(workflowContent, 'live-issue-state');
+
+    test('runs only for issues events and sits between the token step and the first checkout', () => {
+      const steps = getUminoJobSteps();
+      const stepIndex = steps.findIndex(
+        (step) => step.id === 'live-issue-state',
+      );
+      const tokenIndex = steps.findIndex((step) => step.id === 'app-token');
+      const checkoutIndex = steps.findIndex(
+        (step) =>
+          typeof step.uses === 'string' &&
+          step.uses.startsWith('actions/checkout@'),
+      );
+      expect(tokenIndex).toBeGreaterThanOrEqual(0);
+      expect(stepIndex).toBeGreaterThan(tokenIndex);
+      expect(stepIndex).toBeLessThan(checkoutIndex);
+      const expression = findStep().if;
+      if (typeof expression !== 'string') {
+        throw new Error('live-issue-state step has no if expression');
+      }
+      expect(
+        evaluateIfConditionForSimulatedEvent(
+          expression,
+          issueEvent('reopened', 'open'),
+        ),
+      ).toBe(true);
+      expect(
+        evaluateIfConditionForSimulatedEvent(expression, {
+          eventName: 'pull_request',
+          issueState: null,
+          pullRequestState: 'open',
+          action: 'opened',
+          repository: 'HiromiShikata/some-repo',
+          actor: 'HiromiShikata',
+        }),
+      ).toBe(false);
+    });
+
+    test('keeps the job timeout at 7 minutes or less', () => {
+      const workflow: unknown = yaml.load(workflowContent);
+      if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+        throw new Error('workflow has no jobs map');
+      }
+      const uminoJob = workflow.jobs['umino-job'];
+      if (
+        !isRecord(uminoJob) ||
+        typeof uminoJob['timeout-minutes'] !== 'number'
+      ) {
+        throw new Error('umino-job has no numeric timeout-minutes');
+      }
+      expect(uminoJob['timeout-minutes']).toBeLessThanOrEqual(7);
+    });
+
+    const runStep = (stub: {
+      body: string;
+      curlExitCode: number;
+    }): {
+      exitCode: number | null;
+      output: string;
+      stderr: string;
+      curlArgs: string;
+    } => {
+      const run = findStep().run;
+      if (typeof run !== 'string') {
+        throw new Error('live-issue-state step has no run script');
+      }
+      const sandbox = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'live-issue-state-'),
+      );
+      try {
+        const bin = path.join(sandbox, 'bin');
+        fs.mkdirSync(bin);
+        fs.writeFileSync(
+          path.join(bin, 'curl'),
+          `#!/bin/bash\nprintf '%s\\n' "$@" > "$STUB_CURL_ARGS_FILE"\nprintf '%s' "$STUB_CURL_BODY"\nexit "$STUB_CURL_EXIT_CODE"\n`,
+          { mode: 0o755 },
+        );
+        const scriptPath = path.join(sandbox, 'step.sh');
+        fs.writeFileSync(scriptPath, run);
+        const outputFile = path.join(sandbox, 'github-output');
+        fs.writeFileSync(outputFile, '');
+        const argsFile = path.join(sandbox, 'curl-args');
+        const result = spawnSync('bash', ['-e', scriptPath], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            GH_TOKEN: 'stub_token',
+            REPOSITORY: 'HiromiShikata/some-repo',
+            ISSUE_NUMBER: '42',
+            GITHUB_OUTPUT: outputFile,
+            STUB_CURL_BODY: stub.body,
+            STUB_CURL_EXIT_CODE: String(stub.curlExitCode),
+            STUB_CURL_ARGS_FILE: argsFile,
+          },
+        });
+        return {
+          exitCode: result.status,
+          output: fs.readFileSync(outputFile, 'utf8'),
+          stderr: result.stderr,
+          curlArgs: fs.existsSync(argsFile)
+            ? fs.readFileSync(argsFile, 'utf8')
+            : '',
+        };
+      } finally {
+        fs.rmSync(sandbox, { recursive: true, force: true });
+      }
+    };
+
+    test.each([
+      { body: '{"state":"open"}', expectedOutput: 'state=open\n' },
+      { body: '{"state":"closed"}', expectedOutput: 'state=closed\n' },
+    ])('records $expectedOutput for body $body', ({ body, expectedOutput }) => {
+      const result = runStep({ body, curlExitCode: 0 });
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toBe(expectedOutput);
+      expect(result.curlArgs).toContain(
+        'https://api.github.com/repos/HiromiShikata/some-repo/issues/42',
+      );
+      expect(result.curlArgs).toContain('Authorization: Bearer stub_token');
+    });
+
+    test.each([
+      { name: 'unexpected state', body: '{"state":"merged"}', curlExitCode: 0 },
+      { name: 'invalid JSON', body: 'not json', curlExitCode: 0 },
+      { name: 'missing state', body: '{}', curlExitCode: 0 },
+      {
+        name: 'HTTP failure',
+        body: '{"message":"Not Found"}',
+        curlExitCode: 22,
+      },
+    ])('fails visibly without output on $name', ({ body, curlExitCode }) => {
+      const result = runStep({ body, curlExitCode });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.output).toBe('');
+      expect(result.stderr).not.toBe('');
+    });
+  });
 });
