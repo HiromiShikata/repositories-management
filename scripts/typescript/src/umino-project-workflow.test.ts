@@ -1910,7 +1910,7 @@ describe('umino-project.yml live issue state gate', () => {
         fs.mkdirSync(bin);
         fs.writeFileSync(
           path.join(bin, 'curl'),
-          `#!/bin/bash\nprintf '%s\\n' "$@" > "$STUB_CURL_ARGS_FILE"\nprintf '%s' "$STUB_CURL_BODY"\nexit "$STUB_CURL_EXIT_CODE"\n`,
+          `#!/bin/bash\nprintf '%s\\n' "$@" > "$STUB_CURL_ARGS_FILE"\nprintf '%s' "$STUB_CURL_BODY"\n[ "$STUB_CURL_EXIT_CODE" = 0 ] || echo "curl: (22) The requested URL returned error" >&2\nexit "$STUB_CURL_EXIT_CODE"\n`,
           { mode: 0o755 },
         );
         const scriptPath = path.join(sandbox, 'step.sh');
