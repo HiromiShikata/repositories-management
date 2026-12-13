@@ -10,7 +10,10 @@ const run = async () => {
   }
 
   const repository = new OctokitUminoBotCollaboratorRepository('HiromiShikata');
-  const useCase = new UminoBotCollaboratorInviteUseCase(repository);
+  const useCase = new UminoBotCollaboratorInviteUseCase(
+    repository,
+    'HiromiShikata',
+  );
   await useCase.run();
 };
 
