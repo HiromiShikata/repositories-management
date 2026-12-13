@@ -75,6 +75,7 @@ jobs:
           REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
+            ".github/workflows/pull-request-title-recheck.yml"
             ".github/workflows/configs/commitlint.config.cjs"
             "scripts/reject-bare-issue-number-references.sh"
             "scripts/check-pull-request-linked-issues-runner.sh"
@@ -83,6 +84,8 @@ jobs:
             "scripts/pull-request-check-gate.sh"
             "scripts/check-dont-merge-marker.sh"
             "scripts/pull-request-commit-lint.sh"
+            "scripts/pull-request-title-check.sh"
+            "scripts/pull-request-title-recheck.sh"
             "scripts/add-url-item-to-project-board.sh"
             ".github/workflows/api-created_issue_pr.yml"
             ".github/workflows/ci-failure-issue-creator.yml"

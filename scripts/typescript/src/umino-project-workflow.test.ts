@@ -127,6 +127,8 @@ type SimulatedGithubEvent = {
   boardAutoAddVariable?: string;
   issueAuthorType?: string;
   issueAssigneeLogins?: string[];
+  titleChanged?: boolean;
+  baseChanged?: boolean;
 };
 
 const substituteGithubEventIdentifiers = (
@@ -135,6 +137,14 @@ const substituteGithubEventIdentifiers = (
 ): string =>
   expressionText
     .replace(/github\.event_name/g, JSON.stringify(event.eventName))
+    .replace(
+      /github\.event\.changes\.title/g,
+      JSON.stringify(event.titleChanged ?? false),
+    )
+    .replace(
+      /github\.event\.changes\.base/g,
+      JSON.stringify(event.baseChanged ?? false),
+    )
     .replace(/github\.event\.issue\.state/g, JSON.stringify(event.issueState))
     .replace(
       /steps\.live-issue-state\.outputs\.state/g,
@@ -381,10 +391,10 @@ describe('umino-project.yml workflow', () => {
         expected: true,
       },
       {
-        name: 'runs for a pull request edited event',
+        name: 'skips a pull request edited event',
         eventName: 'pull_request',
         action: 'edited',
-        expected: true,
+        expected: false,
       },
       {
         name: 'runs for a pull request reopened event',
@@ -412,7 +422,7 @@ describe('umino-project.yml workflow', () => {
       },
     ];
 
-    test('runs for issue opened/reopened and pull request opened, reopened, edited, and synchronize events only', () => {
+    test('runs for issue opened/reopened and pull request opened, reopened, and synchronize events only', () => {
       const actualResults = eventGatingCases.map((testCase) => ({
         name: testCase.name,
         result: evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, {
@@ -433,7 +443,7 @@ describe('umino-project.yml workflow', () => {
     test.each([
       ['opened', 'HiromiShikata', 'HiromiShikata/some-repo', true],
       ['reopened', 'HiromiShikata', 'HiromiShikata/some-repo', true],
-      ['edited', 'HiromiShikata', 'HiromiShikata/some-repo', true],
+      ['edited', 'HiromiShikata', 'HiromiShikata/some-repo', false],
       ['synchronize', 'HiromiShikata', 'HiromiShikata/some-repo', true],
       ['opened', 'dependabot[bot]', 'HiromiShikata/some-repo', true],
       ['opened', 'HiromiShikata', 'HiromiShikata/test-repository', true],
@@ -742,9 +752,13 @@ describe('umino-project.yml workflow', () => {
       ).toBe(false);
     });
 
-    test.each(['edited', 'synchronize', 'reopened'])(
-      'all linked-issues steps run for same-repository %s pull requests',
-      (action) => {
+    test.each([
+      ['edited', false],
+      ['synchronize', true],
+      ['reopened', true],
+    ])(
+      'linked-issues steps evaluate correctly for same-repository %s pull requests',
+      (action, expected) => {
         for (const stepId of linkedIssuesStepIds) {
           const stepCondition = String(
             extractParsedWorkflowStep(workflowContent, stepId).if,
@@ -755,18 +769,18 @@ describe('umino-project.yml workflow', () => {
               action,
               pullRequestHeadRepository: 'HiromiShikata/some-repo',
             }),
-          ).toBe(true);
+          ).toBe(expected);
         }
       },
     );
 
-    test('runs on edited event after implementation changes the PR body', () => {
+    test('skips on edited event after a body-only change', () => {
       const conditionResult = evaluateIfConditionForSimulatedEvent(
         checkJobIfCondition,
         baseSimulatedEvent,
       );
 
-      expect(conditionResult).toBe(true);
+      expect(conditionResult).toBe(false);
     });
 
     test('runs on synchronize event after impl agent pushes commits', () => {
@@ -867,7 +881,7 @@ describe('umino-project.yml workflow', () => {
       { action: 'reopened', runsWhenVariableIsNotTrue: true },
       { action: 'review_requested', runsWhenVariableIsNotTrue: false },
       { action: 'labeled', runsWhenVariableIsNotTrue: false },
-      { action: 'edited', runsWhenVariableIsNotTrue: true },
+      { action: 'edited', runsWhenVariableIsNotTrue: false },
       { action: 'synchronize', runsWhenVariableIsNotTrue: true },
     ];
 
@@ -1619,7 +1633,7 @@ describe('umino-project.yml umino-job pull request condition with PULL_REQUEST_C
     {
       caseName: 'pull request edited in a repository without the variable',
       event: { ...pullRequestEvent, action: 'edited' },
-      expected: true,
+      expected: false,
     },
     {
       caseName: 'pull request synchronize in a repository without the variable',
