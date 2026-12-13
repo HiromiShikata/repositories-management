@@ -46,7 +46,25 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
   exit 1
 fi
 
-since_sha="$(gh api "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')"
+since_run="$(gh api "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0] | select(. != null) | "\(.head_sha) \(.created_at)"')"
+since_sha="${since_run%% *}"
+since_time=""
+if [ -n "$since_run" ]; then
+  since_time="${since_run#* }"
+fi
+if [ -z "$since_time" ]; then
+  since_time="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+fi
+
+repository_owner="${repository%%/*}"
+repository_list_token="${GATE_REPOSITORY_LIST_TOKEN:?GATE_REPOSITORY_LIST_TOKEN is required}"
+new_repository="$(GH_TOKEN="$repository_list_token" gh repo list "$repository_owner" --limit 1000 --json name,isArchived,createdAt | jq -r --arg since "$since_time" '[.[] | select(.isArchived == false and .createdAt > $since) | .name] | first // empty')"
+if [ -n "$new_repository" ]; then
+  echo "Distributing: repository $new_repository was created after $since_time."
+  decide true
+  exit 0
+fi
+
 if [ -z "$since_sha" ]; then
   since_sha="$(git rev-list -1 --before="24 hours ago" HEAD)"
   if [ -z "$since_sha" ]; then

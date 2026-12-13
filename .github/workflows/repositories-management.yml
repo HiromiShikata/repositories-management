@@ -38,6 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GATE_EVENT_NAME: ${{ github.event_name }}
           GATE_REPOSITORY: ${{ github.repository }}
+          GATE_REPOSITORY_LIST_TOKEN: ${{ secrets.GH_TOKEN }}
         run: scripts/workflow-distribution-gate.sh
 
   update-repos:
