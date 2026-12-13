@@ -18,6 +18,14 @@ interface FakeAddCollaboratorOptions {
   permission: string;
 }
 
+interface FakeCollaboratorListItem {
+  login: string;
+}
+
+interface FakeInvitationListItem {
+  invitee: { login: string } | null;
+}
+
 type FakeAddCollaboratorResponse =
   { status: 201; data: { id: number } } | { status: 204 };
 
@@ -26,7 +34,16 @@ interface FakeAcceptInvitationOptions {
 }
 
 interface FakeOctokitInstance {
-  paginate: jest.Mock<Promise<FakeRepositoryListItem[]>, [unknown, unknown]>;
+  paginate: jest.Mock<
+    Promise<
+      Array<
+        | FakeRepositoryListItem
+        | FakeCollaboratorListItem
+        | FakeInvitationListItem
+      >
+    >,
+    [unknown, unknown]
+  >;
   rest: {
     repos: {
       listForAuthenticatedUser: jest.Mock;
@@ -34,6 +51,8 @@ interface FakeOctokitInstance {
         Promise<FakeAddCollaboratorResponse>,
         [FakeAddCollaboratorOptions]
       >;
+      listCollaborators: jest.Mock;
+      listInvitations: jest.Mock;
       acceptInvitationForAuthenticatedUser: jest.Mock<
         Promise<void>,
         [FakeAcceptInvitationOptions]
@@ -52,7 +71,16 @@ const getOctokitConstructorMock = (): OctokitConstructorMock =>
     .Octokit;
 
 const createFakeOctokitInstance = (): FakeOctokitInstance => ({
-  paginate: jest.fn<Promise<FakeRepositoryListItem[]>, [unknown, unknown]>(),
+  paginate: jest.fn<
+    Promise<
+      Array<
+        | FakeRepositoryListItem
+        | FakeCollaboratorListItem
+        | FakeInvitationListItem
+      >
+    >,
+    [unknown, unknown]
+  >(),
   rest: {
     repos: {
       listForAuthenticatedUser: jest.fn(),
@@ -60,6 +88,8 @@ const createFakeOctokitInstance = (): FakeOctokitInstance => ({
         Promise<FakeAddCollaboratorResponse>,
         [FakeAddCollaboratorOptions]
       >(),
+      listCollaborators: jest.fn(),
+      listInvitations: jest.fn(),
       acceptInvitationForAuthenticatedUser: jest.fn<
         Promise<void>,
         [FakeAcceptInvitationOptions]
@@ -171,6 +201,52 @@ describe('OctokitUminoBotCollaboratorRepository', () => {
     const result = await repository.inviteAsWriteCollaborator('some-repo');
 
     expect(result).toEqual({ kind: 'invited', invitationId: 777 });
+  });
+
+  test('listCollaboratorLogins returns collaborator logins using paginated results', async () => {
+    const ownerOctokit = createFakeOctokitInstance();
+    ownerOctokit.paginate.mockResolvedValue([
+      { login: 'HiromiShikata' },
+      { login: 'outside-user' },
+    ]);
+    configureOctokitConstructor(ownerOctokit, createFakeOctokitInstance());
+
+    const repository = new OctokitUminoBotCollaboratorRepository('test-owner');
+    const logins = await repository.listCollaboratorLogins('some-repo');
+
+    expect(logins).toEqual(['HiromiShikata', 'outside-user']);
+    expect(ownerOctokit.paginate).toHaveBeenCalledWith(
+      ownerOctokit.rest.repos.listCollaborators,
+      {
+        owner: 'test-owner',
+        repo: 'some-repo',
+        affiliation: 'all',
+        per_page: 100,
+      },
+    );
+  });
+
+  test('listPendingInvitationLogins maps invitees and skips null invitees', async () => {
+    const ownerOctokit = createFakeOctokitInstance();
+    ownerOctokit.paginate.mockResolvedValue([
+      { invitee: { login: 'outside-user' } },
+      { invitee: null },
+      { invitee: { login: 'another-user' } },
+    ]);
+    configureOctokitConstructor(ownerOctokit, createFakeOctokitInstance());
+
+    const repository = new OctokitUminoBotCollaboratorRepository('test-owner');
+    const logins = await repository.listPendingInvitationLogins('some-repo');
+
+    expect(logins).toEqual(['outside-user', 'another-user']);
+    expect(ownerOctokit.paginate).toHaveBeenCalledWith(
+      ownerOctokit.rest.repos.listInvitations,
+      {
+        owner: 'test-owner',
+        repo: 'some-repo',
+        per_page: 100,
+      },
+    );
   });
 
   test('inviteAsWriteCollaborator returns alreadyCollaborator result when response status is 204', async () => {

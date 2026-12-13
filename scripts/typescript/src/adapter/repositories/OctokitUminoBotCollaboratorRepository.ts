@@ -38,6 +38,35 @@ export class OctokitUminoBotCollaboratorRepository implements UminoBotCollaborat
       .map((repo) => repo.name);
   }
 
+  async listCollaboratorLogins(repoName: string): Promise<string[]> {
+    const parameters = {
+      owner: this.owner,
+      repo: repoName,
+      affiliation: 'all' as const,
+      per_page: 100,
+    };
+    const collaborators = await this.ownerOctokit.paginate(
+      this.ownerOctokit.rest.repos.listCollaborators,
+      parameters,
+    );
+    return collaborators.map((collaborator) => collaborator.login);
+  }
+
+  async listPendingInvitationLogins(repoName: string): Promise<string[]> {
+    const parameters = {
+      owner: this.owner,
+      repo: repoName,
+      per_page: 100,
+    };
+    const invitations = await this.ownerOctokit.paginate(
+      this.ownerOctokit.rest.repos.listInvitations,
+      parameters,
+    );
+    return invitations.flatMap((invitation) =>
+      invitation.invitee === null ? [] : [invitation.invitee.login],
+    );
+  }
+
   async inviteAsWriteCollaborator(repoName: string): Promise<InviteResult> {
     const response = await this.ownerOctokit.rest.repos.addCollaborator({
       owner: this.owner,
