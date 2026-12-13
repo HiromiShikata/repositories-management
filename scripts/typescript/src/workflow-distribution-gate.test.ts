@@ -43,6 +43,7 @@ type Scenario = {
   sinceRunHoursAgo?: number;
   repositories?: { name: string; hoursAgo: number; archived?: boolean }[];
   repositoryListExitCode?: number;
+  repositoryListToken?: string;
   expectedStatus: 'success' | 'failure';
   expectedLine?: 'distribute=true' | 'distribute=false';
   ghCalled?: boolean;
@@ -314,6 +315,15 @@ const scenarios: Scenario[] = [
     ghCalled: true,
   },
   {
+    name: 'a missing repository list token fails without output',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
+    since: 0,
+    repositoryListToken: '',
+    expectedStatus: 'failure',
+  },
+  {
     name: 'an unknown event name fails without output',
     event: 'push',
     weekday: '2',
@@ -455,6 +465,8 @@ fi
         ),
         GATE_EVENT_NAME: scenario.event,
         GATE_REPOSITORY: 'owner/repository',
+        GATE_REPOSITORY_LIST_TOKEN:
+          scenario.repositoryListToken ?? 'list-token',
         GITHUB_OUTPUT: outputFile,
         ...(scenario.weekday ? { GATE_UTC_WEEKDAY: scenario.weekday } : {}),
         GATE_WORKFLOW_FILE: workflowRelativePath,

@@ -57,7 +57,8 @@ if [ -z "$since_time" ]; then
 fi
 
 repository_owner="${repository%%/*}"
-new_repository="$(GH_TOKEN="${GATE_REPOSITORY_LIST_TOKEN:-${GH_TOKEN:-}}" gh repo list "$repository_owner" --limit 1000 --json name,isArchived,createdAt | jq -r --arg since "$since_time" '[.[] | select(.isArchived == false and .createdAt > $since) | .name] | first // empty')"
+repository_list_token="${GATE_REPOSITORY_LIST_TOKEN:?GATE_REPOSITORY_LIST_TOKEN is required}"
+new_repository="$(GH_TOKEN="$repository_list_token" gh repo list "$repository_owner" --limit 1000 --json name,isArchived,createdAt | jq -r --arg since "$since_time" '[.[] | select(.isArchived == false and .createdAt > $since) | .name] | first // empty')"
 if [ -n "$new_repository" ]; then
   echo "Distributing: repository $new_repository was created after $since_time."
   decide true
