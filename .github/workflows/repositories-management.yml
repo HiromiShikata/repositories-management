@@ -418,6 +418,9 @@ jobs:
               if printf '%s\n' "$reported_contexts" | grep -Fxq "$context"; then
                 continue
               fi
+              if [ "$context" = "umino-job" ] && gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>/dev/null; then
+                continue
+              fi
               if [ -z "$unproven_contexts" ]; then
                 unproven_contexts="$context"
               else

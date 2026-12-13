@@ -162,6 +162,16 @@ if [ "\${1:-}" = "api" ]; then
         "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "$jq_expression"
       exit 0
       ;;
+    repos/*/contents/.github/workflows/umino-project.yml*)
+      repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/contents/.*#\\1#')"
+      for stub_common_workflow_repository in $STUB_REPOSITORIES_WITH_COMMON_WORKFLOW; do
+        if [ "$repository" = "$stub_common_workflow_repository" ]; then
+          exit 0
+        fi
+      done
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+      ;;
     repos/*/actions/variables/*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/actions/variables/.*#\\1#')"
       variable_state="$(jq -c --arg repository "$repository" '.[$repository] // {status: "missing"}' "$STUB_REPOSITORY_VARIABLES_JSON")"
@@ -376,6 +386,7 @@ type StepRunRequest = {
   repositoryVariables?: Record<string, RepositoryVariableState>;
   openPullRequestUpdatedAt?: Record<string, string[]>;
   commonFilePullRequestIndexes?: Record<string, number[]>;
+  repositoriesWithCommonWorkflow?: string[];
 };
 
 const runStepScripts = ({
@@ -394,6 +405,7 @@ const runStepScripts = ({
   repositoryVariables = {},
   openPullRequestUpdatedAt = {},
   commonFilePullRequestIndexes = {},
+  repositoriesWithCommonWorkflow = [],
 }: StepRunRequest): StepRunResult => {
   const sandbox = fs.mkdtempSync(
     path.join(os.tmpdir(), 'repositories-management-workflow-'),
@@ -500,6 +512,8 @@ const runStepScripts = ({
         pullRequestListingFailureRepositories.join(' '),
       STUB_REPOSITORY_VARIABLES_JSON: repositoryVariablesPath,
       STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON: openPullRequestUpdatedAtPath,
+      STUB_REPOSITORIES_WITH_COMMON_WORKFLOW:
+        repositoriesWithCommonWorkflow.join(' '),
       STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON:
         commonFilePullRequestIndexesPath,
       GITHUB_WORKSPACE: repositoryRoot,
@@ -1286,6 +1300,35 @@ describe('repository-config branch protection for a repository with an open comm
           ['test'],
           [...requiredStatusCheckContexts],
         ],
+      },
+    });
+    expect(writeRequests(result)).toEqual([]);
+  });
+});
+
+describe('repository-config branch protection once the common workflow is on the default branch', () => {
+  test('protects when the default branch already has the common workflow although older open pull requests predate it', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [['test'], ['test']],
+      },
+      repositoriesWithCommonWorkflow: [unprotectedRepository.name],
+    });
+    expect(writeRequests(result).map((request) => request.url)).toEqual([
+      protectionUrl(unprotectedRepository.name, 'main'),
+    ]);
+  });
+
+  test('withholds when the default branch does not have the common workflow and older open pull requests lack the context', () => {
+    const result = runStepScriptsExpectingFailure({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [['test'], ['test']],
       },
     });
     expect(writeRequests(result)).toEqual([]);
