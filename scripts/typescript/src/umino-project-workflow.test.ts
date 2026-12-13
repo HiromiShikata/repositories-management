@@ -742,7 +742,7 @@ describe('umino-project.yml workflow', () => {
       ).toBe(false);
     });
 
-    test.each(['edited', 'synchronize', 'reopened'])(
+    test.each(['opened', 'edited', 'synchronize', 'reopened'])(
       'all linked-issues steps run for same-repository %s pull requests',
       (action) => {
         for (const stepId of linkedIssuesStepIds) {
@@ -787,13 +787,13 @@ describe('umino-project.yml workflow', () => {
       expect(conditionResult).toBe(true);
     });
 
-    test('skips opened event so impl agent can edit PR body before check runs', () => {
+    test('runs on opened event so a pull request never edited after opening still gets the Ref check', () => {
       const conditionResult = evaluateIfConditionForSimulatedEvent(
         checkJobIfCondition,
         { ...baseSimulatedEvent, action: 'opened' },
       );
 
-      expect(conditionResult).toBe(false);
+      expect(conditionResult).toBe(true);
     });
 
     test('skips labeled event so impl agent can edit PR body before check runs', () => {
@@ -863,7 +863,7 @@ describe('umino-project.yml workflow', () => {
       action: string;
       runsWhenVariableIsNotTrue: boolean;
     }[] = [
-      { action: 'opened', runsWhenVariableIsNotTrue: false },
+      { action: 'opened', runsWhenVariableIsNotTrue: true },
       { action: 'reopened', runsWhenVariableIsNotTrue: true },
       { action: 'review_requested', runsWhenVariableIsNotTrue: false },
       { action: 'labeled', runsWhenVariableIsNotTrue: false },
