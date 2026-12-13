@@ -129,7 +129,6 @@ type SimulatedGithubEvent = {
   issueAssigneeLogins?: string[];
   titleChanged?: boolean;
   baseChanged?: boolean;
-  runAttempt?: number;
 };
 
 const substituteGithubEventIdentifiers = (
@@ -160,7 +159,6 @@ const substituteGithubEventIdentifiers = (
       JSON.stringify(event.pullRequestState),
     )
     .replace(/github\.event\.action/g, JSON.stringify(event.action))
-    .replace(/github\.run_attempt/g, String(event.runAttempt ?? 1))
     .replace(
       /github\.event\.pull_request\.user\.login/g,
       event.pullRequestAuthorLogin === undefined
@@ -755,14 +753,12 @@ describe('umino-project.yml workflow', () => {
     });
 
     test.each([
-      ['edited', 1, false],
-      ['synchronize', 1, true],
-      ['reopened', 1, true],
-      ['synchronize', 2, false],
-      ['reopened', 2, false],
+      ['edited', false],
+      ['synchronize', true],
+      ['reopened', true],
     ])(
-      'linked-issues steps evaluate correctly for same-repository %s pull requests on run attempt %s',
-      (action, runAttempt, expected) => {
+      'linked-issues steps evaluate correctly for same-repository %s pull requests',
+      (action, expected) => {
         for (const stepId of linkedIssuesStepIds) {
           const stepCondition = String(
             extractParsedWorkflowStep(workflowContent, stepId).if,
@@ -771,7 +767,6 @@ describe('umino-project.yml workflow', () => {
             evaluateIfConditionForSimulatedEvent(stepCondition, {
               ...baseSimulatedEvent,
               action,
-              runAttempt,
               pullRequestHeadRepository: 'HiromiShikata/some-repo',
             }),
           ).toBe(expected);
