@@ -136,8 +136,8 @@ if [ "\${1:-}" = "api" ]; then
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls.*#\\1#')"
       case "$jq_expression" in
         *.head.sha*)
-          jq -c --arg repository "$repository" --slurpfile updated "$STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON" \\
-            '(.[$repository] // []) | to_entries | map({head: {sha: ($repository + "-pull-request-" + (.key | tostring))}, updated_at: (($updated[0][$repository] // [])[.key] // "2099-01-01T00:00:00Z")})' \\
+          jq -c --arg repository "$repository" --slurpfile updated "$STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON" --slurpfile common "$STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON" \\
+            '(.[$repository] // []) | to_entries | map(. as $entry | {head: {ref: (if ((($common[0][$repository] // []) | index($entry.key)) != null) then "project-common/update-common-files-20261213012807" else "feature" end), sha: ($repository + "-pull-request-" + (.key | tostring))}, updated_at: (($updated[0][$repository] // [])[.key] // "2099-01-01T00:00:00Z")})' \\
             "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "$jq_expression"
           ;;
         *)
@@ -375,6 +375,7 @@ type StepRunRequest = {
   pullRequestListingFailureRepositories?: string[];
   repositoryVariables?: Record<string, RepositoryVariableState>;
   openPullRequestUpdatedAt?: Record<string, string[]>;
+  commonFilePullRequestIndexes?: Record<string, number[]>;
 };
 
 const runStepScripts = ({
@@ -392,6 +393,7 @@ const runStepScripts = ({
   pullRequestListingFailureRepositories = [],
   repositoryVariables = {},
   openPullRequestUpdatedAt = {},
+  commonFilePullRequestIndexes = {},
 }: StepRunRequest): StepRunResult => {
   const sandbox = fs.mkdtempSync(
     path.join(os.tmpdir(), 'repositories-management-workflow-'),
@@ -450,6 +452,14 @@ const runStepScripts = ({
     repositoryVariablesPath,
     JSON.stringify(repositoryVariables),
   );
+  const commonFilePullRequestIndexesPath = path.join(
+    sandbox,
+    'common-file-pull-request-indexes.json',
+  );
+  fs.writeFileSync(
+    commonFilePullRequestIndexesPath,
+    JSON.stringify(commonFilePullRequestIndexes),
+  );
   const openPullRequestUpdatedAtPath = path.join(
     sandbox,
     'open-pull-request-updated-at.json',
@@ -490,6 +500,8 @@ const runStepScripts = ({
         pullRequestListingFailureRepositories.join(' '),
       STUB_REPOSITORY_VARIABLES_JSON: repositoryVariablesPath,
       STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON: openPullRequestUpdatedAtPath,
+      STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON:
+        commonFilePullRequestIndexesPath,
       GITHUB_WORKSPACE: repositoryRoot,
     },
   });
@@ -1026,7 +1038,6 @@ describe('repository-config fault tolerance across the fleet', () => {
     );
     expect(result.output).toContain(`  - ${privateNonForkRepository.name}`);
   });
-
 });
 
 describe('repository-config expected skips that can never succeed', () => {
@@ -1229,6 +1240,57 @@ const contextsMissingFromOwnContinuousIntegration =
 const contextsReportedByEveryRepository = requiredStatusCheckContexts.filter(
   (context) => !contextsMissingFromOwnContinuousIntegration.includes(context),
 );
+
+describe('repository-config branch protection for a repository with an open common file pull request', () => {
+  test('protects when the open common file pull request reports every required context although older open pull requests do not', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [
+          ['test'],
+          [...requiredStatusCheckContexts, 'test'],
+        ],
+      },
+      commonFilePullRequestIndexes: { [unprotectedRepository.name]: [1] },
+    });
+    expect(writeRequests(result).map((request) => request.url)).toEqual([
+      protectionUrl(unprotectedRepository.name, 'main'),
+    ]);
+  });
+
+  test('withholds when the open common file pull request does not report the required contexts', () => {
+    const result = runStepScriptsExpectingFailure({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [['test'], ['test']],
+      },
+      commonFilePullRequestIndexes: { [unprotectedRepository.name]: [1] },
+    });
+    expect(writeRequests(result)).toEqual([]);
+    expect(result.output).toContain(
+      `WARNING: ${unprotectedRepository.name} neither already requires nor reports on every open pull request head: ${requiredStatusCheckContexts.join(', ')}`,
+    );
+  });
+
+  test('withholds when an older open pull request does not report the contexts and no common file pull request is open', () => {
+    const result = runStepScriptsExpectingFailure({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [
+          ['test'],
+          [...requiredStatusCheckContexts],
+        ],
+      },
+    });
+    expect(writeRequests(result)).toEqual([]);
+  });
+});
 
 describe('repository-config branch protection context-reporting precondition', () => {
   test('protects an unprotected repository whose every open pull request head reports every required context', () => {
@@ -2606,7 +2668,7 @@ describe('repository-config required contexts per repository variable', () => {
       ),
     ).toEqual([]);
   });
-  test("a repository without the variable whose stale open pull request lacks umino-job stays withheld", () => {
+  test('a repository without the variable whose stale open pull request lacks umino-job stays withheld', () => {
     const withheldContexts = 'umino-job';
     const result = runStepScriptsExpectingFailure({
       stepNames: [helperStepName, branchProtectionStepName],

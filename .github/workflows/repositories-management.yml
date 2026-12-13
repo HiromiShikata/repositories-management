@@ -374,9 +374,12 @@ jobs:
           status_check_contexts_every_open_pull_request_reports() {
             local repository_slug="$1"
             local head_shas head_sha reported_contexts common_contexts="" is_first_pull_request="true"
-            local activity_cutoff="${2:-}" head_jq='.[].head.sha'
+            local activity_cutoff="${2:-}" head_ref_prefix="${3:-}" head_jq='.[].head.sha'
             if [ -n "$activity_cutoff" ]; then
               head_jq=".[] | select(.updated_at >= \"$activity_cutoff\") | .head.sha"
+            fi
+            if [ -n "$head_ref_prefix" ]; then
+              head_jq=".[] | select((.head.ref // \"\") | startswith(\"$head_ref_prefix\")) | .head.sha"
             fi
             head_shas="$(gh api "repos/$repository_slug/pulls?state=open&per_page=100" --jq "$head_jq")" || return 1
             if [ -z "$head_shas" ]; then
@@ -396,7 +399,7 @@ jobs:
           }
           unproven_required_status_check_contexts() {
             local repository_slug="$1" already_required_contexts="$2" required_contexts="$3" activity_cutoff="${4:-}"
-            local missing_contexts="" reported_contexts="" unproven_contexts="" context
+            local missing_contexts="" reported_contexts="" sync_pull_request_contexts="" unproven_contexts="" context
             while IFS= read -r context; do
               [ -z "$context" ] && continue
               if printf '%s\n' "$already_required_contexts" | grep -Fxq "$context"; then
@@ -408,6 +411,9 @@ jobs:
               return 0
             fi
             reported_contexts="$(status_check_contexts_every_open_pull_request_reports "$repository_slug" "$activity_cutoff")" || return 1
+            # The open common file pull request carries the workflows that report the required contexts, so a repository whose older open pull requests predate them can still be protected once that pull request proves the context is reportable.
+            sync_pull_request_contexts="$(status_check_contexts_every_open_pull_request_reports "$repository_slug" "" "project-common/update-common-files-")" || return 1
+            reported_contexts="$(printf '%s\n%s\n' "$reported_contexts" "$sync_pull_request_contexts")"
             while IFS= read -r context; do
               [ -z "$context" ] && continue
               if printf '%s\n' "$reported_contexts" | grep -Fxq "$context"; then
