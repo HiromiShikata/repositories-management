@@ -241,9 +241,13 @@ jobs:
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
         continue-on-error: true
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          PR_TITLE=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq .title)
+          export PR_TITLE
           git log --format=%s "origin/$DEFAULT_BRANCH..HEAD" > "$RUNNER_TEMP/commit-subjects.txt"
           "$GITHUB_WORKSPACE/scripts/reject-bare-issue-number-references.sh" "$RUNNER_TEMP/commit-subjects.txt"
       - name: Check PR title follows conventional commit format
@@ -365,9 +369,14 @@ jobs:
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && (github.event.action == 'synchronize' || github.event.action == 'reopened') && github.repository != 'HiromiShikata/test-repository' && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'app/dependabot' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         working-directory: base
-        run: bash scripts/check-pull-request-linked-issues-runner.sh
+        run: |
+          jq --slurpfile pr <(GH_TOKEN="$LIVE_PR_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER") '.pull_request = $pr[0]' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/live-event.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/live-event.json" bash scripts/check-pull-request-linked-issues-runner.sh
         env:
           GH_TOKEN: ${{ steps.linked-issues-app-token.outputs.token }}
+          LIVE_PR_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           ACCOUNT_OWNER: HiromiShikata
       - name: Fail when a pull request check failed
         if: >-
