@@ -411,7 +411,6 @@ jobs:
               return 0
             fi
             reported_contexts="$(status_check_contexts_every_open_pull_request_reports "$repository_slug" "$activity_cutoff")" || return 1
-            # The open common file pull request carries the workflows that report the required contexts, so a repository whose older open pull requests predate them can still be protected once that pull request proves the context is reportable.
             sync_pull_request_contexts="$(status_check_contexts_every_open_pull_request_reports "$repository_slug" "" "project-common/update-common-files-")" || return 1
             reported_contexts="$(printf '%s\n%s\n' "$reported_contexts" "$sync_pull_request_contexts")"
             while IFS= read -r context; do
