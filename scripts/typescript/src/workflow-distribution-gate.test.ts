@@ -40,6 +40,9 @@ type Scenario = {
   since: 'none' | 'unknown' | number;
   ghExitCode?: number;
   syncEntries?: string[];
+  sinceRunHoursAgo?: number;
+  repositories?: { name: string; hoursAgo: number; archived?: boolean }[];
+  repositoryListExitCode?: number;
   expectedStatus: 'success' | 'failure';
   expectedLine?: 'distribute=true' | 'distribute=false';
   ghCalled?: boolean;
@@ -240,6 +243,77 @@ const scenarios: Scenario[] = [
     ghCalled: true,
   },
   {
+    name: 'a repository created after the previous run distributes even without a watched change',
+    event: 'schedule',
+    weekday: '6',
+    commits: [baseline, { hoursAgo: 30, files: ['src/app.ts'] }],
+    since: 0,
+    sinceRunHoursAgo: 24,
+    repositories: [
+      { name: 'old-repository', hoursAgo: 500 },
+      { name: 'fresh-repository', hoursAgo: 6 },
+    ],
+    expectedStatus: 'success',
+    expectedLine: 'distribute=true',
+    ghCalled: true,
+  },
+  {
+    name: 'a repository created before the previous run does not distribute',
+    event: 'schedule',
+    weekday: '6',
+    commits: [baseline, { hoursAgo: 30, files: ['src/app.ts'] }],
+    since: 0,
+    sinceRunHoursAgo: 24,
+    repositories: [{ name: 'created-before-previous-run', hoursAgo: 30 }],
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
+  },
+  {
+    name: 'an archived repository created after the previous run does not distribute',
+    event: 'schedule',
+    weekday: '6',
+    commits: [baseline, { hoursAgo: 30, files: ['src/app.ts'] }],
+    since: 0,
+    sinceRunHoursAgo: 24,
+    repositories: [{ name: 'fresh-archived', hoursAgo: 2, archived: true }],
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
+  },
+  {
+    name: 'without a previous run a repository created within 24 hours distributes',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 48, files: ['src/app.ts'] }],
+    since: 'none',
+    repositories: [{ name: 'fresh-repository', hoursAgo: 10 }],
+    expectedStatus: 'success',
+    expectedLine: 'distribute=true',
+    ghCalled: true,
+  },
+  {
+    name: 'without a previous run a repository older than 24 hours does not distribute',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 48, files: ['src/app.ts'] }],
+    since: 'none',
+    repositories: [{ name: 'older-repository', hoursAgo: 40 }],
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
+  },
+  {
+    name: 'a failing repository list fails without output',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
+    since: 0,
+    repositoryListExitCode: 1,
+    expectedStatus: 'failure',
+    ghCalled: true,
+  },
+  {
     name: 'an unknown event name fails without output',
     event: 'push',
     weekday: '2',
@@ -337,12 +411,20 @@ test.each(scenarios)('$name', (scenario) => {
       stub,
       `#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$GH_ARGS_FILE"
+if [ "$1" = "repo" ]; then
+  if [ "$GH_REPO_LIST_EXIT_CODE" != "0" ]; then
+    echo "gh repo list failed" >&2
+    exit "$GH_REPO_LIST_EXIT_CODE"
+  fi
+  printf '%s\\n' "$GH_REPO_LIST_JSON"
+  exit 0
+fi
 if [ "$GH_EXIT_CODE" != "0" ]; then
   echo "gh failed" >&2
   exit "$GH_EXIT_CODE"
 fi
 if [ -n "$GH_SINCE_SHA" ]; then
-  printf '%s\\n' "$GH_SINCE_SHA"
+  printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
 fi
 `,
       { mode: 0o755 },
@@ -358,6 +440,19 @@ fi
         GH_ARGS_FILE: argumentsFile,
         GH_EXIT_CODE: String(scenario.ghExitCode ?? 0),
         GH_SINCE_SHA: sinceSha,
+        GH_SINCE_TIME: new Date(
+          Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
+        ).toISOString(),
+        GH_REPO_LIST_EXIT_CODE: String(scenario.repositoryListExitCode ?? 0),
+        GH_REPO_LIST_JSON: JSON.stringify(
+          (scenario.repositories ?? []).map((repo) => ({
+            name: repo.name,
+            isArchived: repo.archived ?? false,
+            createdAt: new Date(
+              Date.now() - repo.hoursAgo * hourMilliseconds,
+            ).toISOString(),
+          })),
+        ),
         GATE_EVENT_NAME: scenario.event,
         GATE_REPOSITORY: 'owner/repository',
         GITHUB_OUTPUT: outputFile,
@@ -387,6 +482,9 @@ fi
       expect(recorded).toContain(
         'repos/owner/repository/actions/workflows/repositories-management.yml/runs',
       );
+      if (scenario.expectedStatus === 'success') {
+        expect(recorded).toContain('repo\nlist\nowner\n');
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
