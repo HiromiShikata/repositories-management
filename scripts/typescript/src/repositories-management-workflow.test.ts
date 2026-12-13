@@ -169,6 +169,12 @@ if [ "\${1:-}" = "api" ]; then
           exit 0
         fi
       done
+      for stub_common_workflow_error_repository in $STUB_COMMON_WORKFLOW_ERROR_REPOSITORIES; do
+        if [ "$repository" = "$stub_common_workflow_error_repository" ]; then
+          echo "gh: Server Error (HTTP 500)" >&2
+          exit 1
+        fi
+      done
       echo "gh: Not Found (HTTP 404)" >&2
       exit 1
       ;;
@@ -387,6 +393,7 @@ type StepRunRequest = {
   openPullRequestUpdatedAt?: Record<string, string[]>;
   commonFilePullRequestIndexes?: Record<string, number[]>;
   repositoriesWithCommonWorkflow?: string[];
+  commonWorkflowErrorRepositories?: string[];
 };
 
 const runStepScripts = ({
@@ -406,6 +413,7 @@ const runStepScripts = ({
   openPullRequestUpdatedAt = {},
   commonFilePullRequestIndexes = {},
   repositoriesWithCommonWorkflow = [],
+  commonWorkflowErrorRepositories = [],
 }: StepRunRequest): StepRunResult => {
   const sandbox = fs.mkdtempSync(
     path.join(os.tmpdir(), 'repositories-management-workflow-'),
@@ -512,6 +520,8 @@ const runStepScripts = ({
         pullRequestListingFailureRepositories.join(' '),
       STUB_REPOSITORY_VARIABLES_JSON: repositoryVariablesPath,
       STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON: openPullRequestUpdatedAtPath,
+      STUB_COMMON_WORKFLOW_ERROR_REPOSITORIES:
+        commonWorkflowErrorRepositories.join(' '),
       STUB_REPOSITORIES_WITH_COMMON_WORKFLOW:
         repositoriesWithCommonWorkflow.join(' '),
       STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON:
@@ -1332,6 +1342,39 @@ describe('repository-config branch protection once the common workflow is on the
       },
     });
     expect(writeRequests(result)).toEqual([]);
+  });
+
+  test('withholds and names the failure when the common workflow file cannot be read for a reason other than absence', () => {
+    const result = runStepScriptsExpectingFailure({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [['test']],
+      },
+      commonWorkflowErrorRepositories: [unprotectedRepository.name],
+    });
+    expect(writeRequests(result)).toEqual([]);
+    expect(result.output).toContain(
+      `WARNING: could not read the common workflow file of HiromiShikata/${unprotectedRepository.name}: gh: Server Error (HTTP 500)`,
+    );
+  });
+
+  test('does not exempt other contexts when the common workflow exists', () => {
+    const result = runStepScriptsExpectingFailure({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [unprotectedRepository],
+      repositoryVariables: { [unprotectedRepository.name]: ciVariableEnabled },
+      unprotectedRepositories: [unprotectedRepository.name],
+      openPullRequestCheckRuns: {
+        [unprotectedRepository.name]: [['test']],
+      },
+      repositoriesWithCommonWorkflow: [unprotectedRepository.name],
+    });
+    expect(writeRequests(result)).toEqual([]);
+    expect(result.output).toContain(
+      `neither already requires nor reports on every open pull request head: ci`,
+    );
   });
 });
 

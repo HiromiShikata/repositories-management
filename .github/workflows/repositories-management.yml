@@ -397,6 +397,17 @@ jobs:
             done
             printf '%s\n' "$common_contexts"
           }
+          default_branch_has_common_workflow() {
+            local repository_slug="$1" lookup_output
+            if lookup_output="$(gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>&1)"; then
+              return 0
+            fi
+            case "$lookup_output" in
+              *"HTTP 404"*) ;;
+              *) echo "WARNING: could not read the common workflow file of $repository_slug: $lookup_output" >&2 ;;
+            esac
+            return 1
+          }
           unproven_required_status_check_contexts() {
             local repository_slug="$1" already_required_contexts="$2" required_contexts="$3" activity_cutoff="${4:-}"
             local missing_contexts="" reported_contexts="" sync_pull_request_contexts="" unproven_contexts="" context
@@ -418,7 +429,7 @@ jobs:
               if printf '%s\n' "$reported_contexts" | grep -Fxq "$context"; then
                 continue
               fi
-              if [ "$context" = "umino-job" ] && gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>/dev/null; then
+              if [ "$context" = "umino-job" ] && default_branch_has_common_workflow "$repository_slug"; then
                 continue
               fi
               if [ -z "$unproven_contexts" ]; then
