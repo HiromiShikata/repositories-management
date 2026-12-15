@@ -13,7 +13,6 @@ on:
     types:
       - opened
       - reopened
-      - labeled
   pull_request:
     types:
       - opened
