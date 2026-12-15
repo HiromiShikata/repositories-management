@@ -2031,4 +2031,112 @@ describe('umino-project.yml live issue state gate', () => {
       expect(result.stderr).not.toBe('');
     });
   });
+  describe('pull request check duration', () => {
+    const stepWith = (id: string): Record<string, unknown> => {
+      const step = extractParsedWorkflowStep(workflowContent, id);
+      if (!isRecord(step.with)) {
+        throw new Error(`workflow step ${id} has no with map`);
+      }
+      return step.with;
+    };
+
+    test('checks out the full commit history without downloading every historical file', () => {
+      expect(stepWith('commit-lint-checkout')).toEqual({
+        'fetch-depth': 0,
+        filter: 'blob:none',
+        'persist-credentials': false,
+      });
+    });
+
+    test('does not resolve the commitlint version from the registry or cache the install', () => {
+      expect(workflowContent).not.toContain('npm view');
+      expect(workflowContent).not.toContain('actions/cache');
+      expect(workflowContent).not.toContain('commitlint-cache');
+    });
+
+    test('installs pinned commitlint versions without the registry audit', () => {
+      const step = extractParsedWorkflowStep(
+        workflowContent,
+        'commitlint-install',
+      );
+      if (!isRecord(step.env) || typeof step.run !== 'string') {
+        throw new Error('commitlint-install has no env or run');
+      }
+      expect(step.env.CLI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(step.env.CONFIG_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(step.run).toContain('npm install --no-audit');
+      expect(step.run).toContain('@commitlint/cli@$CLI_VERSION');
+      expect(step.run).toContain(
+        '@commitlint/config-conventional@$CONFIG_VERSION',
+      );
+    });
+
+    describe('gitleaks run script', () => {
+      const runGitleaksScript = (
+        gitleaksStubBody: string,
+      ): { exitCode: number | null; stdout: string; gitConfig: string } => {
+        const step = extractParsedWorkflowStep(workflowContent, 'gitleaks-run');
+        if (typeof step.run !== 'string') {
+          throw new Error('gitleaks-run has no run script');
+        }
+        const script = step.run.replace(
+          /\$\{\{\s*github\.event\.pull_request\.(base|head)\.sha\s*\}\}/g,
+          (_match: string, side: string): string =>
+            side === 'base' ? 'basesha' : 'headsha',
+        );
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gitleaks-'));
+        const stub = path.join(directory, 'gitleaks');
+        fs.writeFileSync(
+          stub,
+          `#!/bin/bash\nenv | grep '^GIT_CONFIG_' > "$STUB_DIR/git-config"\n${gitleaksStubBody}\n`,
+          { mode: 0o755 },
+        );
+        const result = spawnSync('bash', ['-e', '-c', script], {
+          cwd: directory,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            RUNNER_TEMP: directory,
+            STUB_DIR: directory,
+            GIT_AUTH_TOKEN: 'stub_token',
+          },
+        });
+        const gitConfigPath = path.join(directory, 'git-config');
+        return {
+          exitCode: result.status,
+          stdout: result.stdout,
+          gitConfig: fs.existsSync(gitConfigPath)
+            ? fs.readFileSync(gitConfigPath, 'utf8')
+            : '',
+        };
+      };
+
+      test('lets git fetch the file contents of the pull request commits with the workflow token', () => {
+        const result = runGitleaksScript(
+          'echo "1:00PM INF no leaks found"; exit 0',
+        );
+        expect(result.exitCode).toBe(0);
+        expect(result.gitConfig).toContain(
+          'GIT_CONFIG_KEY_0=http.https://github.com/.extraheader',
+        );
+        expect(result.gitConfig).toContain(
+          `GIT_CONFIG_VALUE_0=AUTHORIZATION: basic ${Buffer.from('x-access-token:stub_token').toString('base64')}`,
+        );
+      });
+
+      test('fails when gitleaks reports an error even though it exits 0', () => {
+        const result = runGitleaksScript(
+          'echo "1:00PM ERR error=\\"stderr is not empty\\""; echo "1:00PM INF no leaks found"; exit 0',
+        );
+        expect(result.exitCode).not.toBe(0);
+      });
+
+      test('fails when gitleaks finds a leak', () => {
+        const result = runGitleaksScript(
+          'echo "1:00PM WRN leaks found: 1"; exit 1',
+        );
+        expect(result.exitCode).not.toBe(0);
+      });
+    });
+  });
 });
