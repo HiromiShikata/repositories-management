@@ -502,3 +502,108 @@ fi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('the previous successful scheduled run is the newest run with conclusion success, even when newer runs were not successful', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'distribution-gate-runs-'));
+  try {
+    const repository = path.join(root, 'repository');
+    const stubDirectory = path.join(root, 'bin');
+    mkdirSync(repository);
+    mkdirSync(stubDirectory);
+    runGit(repository, ['init', '-q', '-b', 'main']);
+    const commits: CommitSpec[] = [
+      { hoursAgo: 200, files: [workflowRelativePath, 'README.md', 'src/app.ts'] },
+      { hoursAgo: 50, files: ['.github/dependabot.yml'] },
+      { hoursAgo: 30, files: ['README.md'] },
+    ];
+    const shas = commits.map((commit, index) => {
+      commit.files.forEach((file) => {
+        const target = path.join(repository, file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(
+          target,
+          file === workflowRelativePath
+            ? workflowWithSyncList(['scripts/example-synced.sh'])
+            : `content ${index} ${file}\n`,
+        );
+      });
+      runGit(repository, ['add', '-A']);
+      const date = new Date(
+        Date.now() - commit.hoursAgo * hourMilliseconds,
+      ).toISOString();
+      runGit(repository, ['commit', '-q', '-m', `commit ${index}`], date);
+      return runGit(repository, ['rev-parse', 'HEAD']);
+    });
+    const runAt = (hoursAgo: number): string =>
+      new Date(Date.now() - hoursAgo * hourMilliseconds).toISOString();
+    const unfilteredRuns = {
+      workflow_runs: [
+        { head_sha: shas[2], created_at: runAt(5), conclusion: 'cancelled' },
+        { head_sha: shas[1], created_at: runAt(49), conclusion: 'success' },
+        { head_sha: shas[0], created_at: runAt(199), conclusion: 'success' },
+      ],
+    };
+    const statusFilteredRuns = {
+      workflow_runs: [
+        { head_sha: shas[0], created_at: runAt(199), conclusion: 'success' },
+      ],
+    };
+    const runsFile = path.join(root, 'runs.json');
+    const filteredRunsFile = path.join(root, 'filtered-runs.json');
+    writeFileSync(runsFile, JSON.stringify(unfilteredRuns));
+    writeFileSync(filteredRunsFile, JSON.stringify(statusFilteredRuns));
+    const argumentsFile = path.join(root, 'gh-args');
+    const stub = path.join(stubDirectory, 'gh');
+    writeFileSync(
+      stub,
+      `#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$GH_ARGS_FILE"
+if [ "$1" = "repo" ]; then
+  printf '%s\\n' "[]"
+  exit 0
+fi
+expression=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "--jq" ]; then expression="$argument"; fi
+  previous="$argument"
+done
+case "$*" in
+  *status=*) source_file="$GH_FILTERED_RUNS_FILE" ;;
+  *) source_file="$GH_RUNS_FILE" ;;
+esac
+jq -r "$expression" "$source_file"
+`,
+      { mode: 0o755 },
+    );
+    const outputFile = path.join(root, 'github-output');
+    writeFileSync(outputFile, '');
+    const result = spawnSync('bash', [scriptPath], {
+      cwd: repository,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
+        GH_ARGS_FILE: argumentsFile,
+        GH_RUNS_FILE: runsFile,
+        GH_FILTERED_RUNS_FILE: filteredRunsFile,
+        GH_REPO_LIST_JSON: '[]',
+        GATE_EVENT_NAME: 'schedule',
+        GATE_REPOSITORY: 'owner/repository',
+        GATE_REPOSITORY_LIST_TOKEN: 'list-token',
+        GATE_UTC_WEEKDAY: '2',
+        GITHUB_OUTPUT: outputFile,
+        GATE_WORKFLOW_FILE: workflowRelativePath,
+      },
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(outputFile, 'utf8')).toBe('distribute=false\n');
+    expect(result.stdout).toContain(`no watched file changed since ${shas[1]}`);
+    const recorded = readFileSync(argumentsFile, 'utf8');
+    expect(recorded).toContain('event=schedule');
+    expect(recorded).toContain('per_page=100');
+    expect(recorded).not.toContain('status=');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
