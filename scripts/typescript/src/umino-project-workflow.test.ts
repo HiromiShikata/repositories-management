@@ -736,9 +736,52 @@ describe('umino-project.yml workflow', () => {
     const linkedIssuesStepIds = [
       'linked-issues-app-token',
       'linked-issues-checkout',
-      'linked-issues-node',
       'linked-issues',
     ];
+
+    test('every event that runs the linked-issues check also runs the commit-lint Node step, which provides the Node the check uses', () => {
+      const linkedIssuesCondition = String(
+        extractParsedWorkflowStep(workflowContent, 'linked-issues').if,
+      );
+      const commitLintNodeCondition = String(
+        extractParsedWorkflowStep(workflowContent, 'commit-lint-node').if,
+      );
+      const simulatedEvents: SimulatedGithubEvent[] = [];
+      for (const action of ['opened', 'edited', 'synchronize', 'reopened']) {
+        for (const pullRequestChecksInRepositoryCi of [
+          undefined,
+          'true',
+          'false',
+        ]) {
+          for (const actor of ['HiromiShikata', 'dependabot[bot]']) {
+            simulatedEvents.push({
+              ...baseSimulatedEvent,
+              action,
+              actor,
+              pullRequestHeadRepository: 'HiromiShikata/some-repo',
+              pullRequestChecksInRepositoryCi,
+            });
+          }
+        }
+      }
+      const eventsRunningLinkedIssues = simulatedEvents.filter(
+        (simulatedEvent) =>
+          evaluateIfConditionForSimulatedEvent(
+            linkedIssuesCondition,
+            simulatedEvent,
+          ),
+      );
+
+      expect(eventsRunningLinkedIssues.length).toBeGreaterThan(0);
+      for (const simulatedEvent of eventsRunningLinkedIssues) {
+        expect(
+          evaluateIfConditionForSimulatedEvent(
+            commitLintNodeCondition,
+            simulatedEvent,
+          ),
+        ).toBe(true);
+      }
+    });
 
     test.each(linkedIssuesStepIds)('%s skips fork pull requests', (stepId) => {
       const stepCondition = String(
