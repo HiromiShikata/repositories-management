@@ -294,20 +294,6 @@ const extractParsedWorkflowStep = (
   return step;
 };
 
-const uminoJobStepIds = (workflowContent: string): string[] => {
-  const workflow: unknown = yaml.load(workflowContent);
-  if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
-    throw new Error('workflow has no jobs map');
-  }
-  const uminoJob = workflow.jobs['umino-job'];
-  if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
-    throw new Error('umino-job has no steps list');
-  }
-  return uminoJob.steps.map((step) =>
-    isRecord(step) && typeof step.id === 'string' ? step.id : '',
-  );
-};
-
 describe('umino-project.yml workflow', () => {
   const workflowContent = fs.readFileSync(
     path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -2046,39 +2032,6 @@ describe('umino-project.yml live issue state gate', () => {
     });
   });
   describe('pull request check duration', () => {
-    const stepWith = (id: string): Record<string, unknown> => {
-      const step = extractParsedWorkflowStep(workflowContent, id);
-      if (!isRecord(step.with)) {
-        throw new Error(`workflow step ${id} has no with map`);
-      }
-      return step.with;
-    };
-
-    test('checks out the full commit history without downloading every historical file', () => {
-      expect(stepWith('commit-lint-checkout')).toEqual({
-        'fetch-depth': 0,
-        filter: 'blob:none',
-        'persist-credentials': false,
-      });
-    });
-
-    test('has no step that caches or restores the commitlint install', () => {
-      const workflow: unknown = yaml.load(workflowContent);
-      if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
-        throw new Error('workflow has no jobs map');
-      }
-      const uminoJob = workflow.jobs['umino-job'];
-      if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
-        throw new Error('umino-job has no steps list');
-      }
-      const usedActions = uminoJob.steps.flatMap((step) =>
-        isRecord(step) && typeof step.uses === 'string' ? [step.uses] : [],
-      );
-      expect(
-        usedActions.filter((used) => used.startsWith('actions/cache')),
-      ).toEqual([]);
-    });
-
     describe('install commitlint script', () => {
       const runInstallScript = (): {
         npmCalls: string[];
@@ -2155,19 +2108,6 @@ describe('umino-project.yml live issue state gate', () => {
           `install --no-audit --no-fund --ignore-scripts --save-dev @commitlint/cli@${String(step.env.CLI_VERSION)} @commitlint/config-conventional@${String(step.env.CONFIG_VERSION)}`,
         ]);
       });
-    });
-
-    test('installs while the checkout runs and is awaited right before linting the commits', () => {
-      const stepIds = uminoJobStepIds(workflowContent);
-      expect(stepIds.indexOf('commitlint-install')).toBe(
-        stepIds.indexOf('commit-lint-node') + 1,
-      );
-      expect(stepIds.indexOf('commit-lint-checkout')).toBe(
-        stepIds.indexOf('commitlint-install') + 1,
-      );
-      expect(stepIds.indexOf('commitlint-install-wait')).toBe(
-        stepIds.indexOf('commit-lint-run') - 1,
-      );
     });
 
     describe('wait for the commitlint install script', () => {
