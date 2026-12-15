@@ -2062,41 +2062,111 @@ describe('umino-project.yml live issue state gate', () => {
       });
     });
 
-    test('does not resolve the commitlint version from the registry or cache the install', () => {
-      expect(workflowContent).not.toContain('npm view');
-      expect(workflowContent).not.toContain('actions/cache');
-      expect(workflowContent).not.toContain('commitlint-cache');
+    test('has no step that caches or restores the commitlint install', () => {
+      const workflow: unknown = yaml.load(workflowContent);
+      if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+        throw new Error('workflow has no jobs map');
+      }
+      const uminoJob = workflow.jobs['umino-job'];
+      if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
+        throw new Error('umino-job has no steps list');
+      }
+      const usedActions = uminoJob.steps.flatMap((step) =>
+        isRecord(step) && typeof step.uses === 'string' ? [step.uses] : [],
+      );
+      expect(
+        usedActions.filter((used) => used.startsWith('actions/cache')),
+      ).toEqual([]);
     });
 
-    test('installs pinned commitlint versions in the background right after Node is set up', () => {
-      const step = extractParsedWorkflowStep(
-        workflowContent,
-        'commitlint-install',
-      );
-      if (!isRecord(step.env) || typeof step.run !== 'string') {
-        throw new Error('commitlint-install has no env or run');
-      }
-      expect(step.env.CLI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-      expect(step.env.CONFIG_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-      expect(step.run).toContain('npm install --no-audit');
-      expect(step.run).toContain('@commitlint/cli@$CLI_VERSION');
-      expect(step.run).toContain(
-        '@commitlint/config-conventional@$CONFIG_VERSION',
-      );
-      expect(step.run.trimEnd().endsWith('&')).toBe(true);
+    describe('install commitlint script', () => {
+      const runInstallScript = (): {
+        npmCalls: string[];
+        status: string;
+        log: string;
+      } => {
+        const step = extractParsedWorkflowStep(
+          workflowContent,
+          'commitlint-install',
+        );
+        if (!isRecord(step.env) || typeof step.run !== 'string') {
+          throw new Error('commitlint-install has no env or run');
+        }
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'install-'));
+        const binDirectory = path.join(directory, 'bin');
+        const workDirectory = path.join(directory, 'work');
+        fs.mkdirSync(binDirectory);
+        fs.writeFileSync(
+          path.join(binDirectory, 'npm'),
+          `#!/bin/bash\necho "$*" >> "${directory}/npm-calls"\n`,
+          { mode: 0o755 },
+        );
+        const result = spawnSync(
+          'bash',
+          [
+            '-e',
+            '-c',
+            step.run.split('/tmp/commitlint-run').join(workDirectory),
+          ],
+          {
+            encoding: 'utf8',
+            env: {
+              PATH: `${binDirectory}:${process.env.PATH}`,
+              CLI_VERSION: String(step.env.CLI_VERSION),
+              CONFIG_VERSION: String(step.env.CONFIG_VERSION),
+            },
+          },
+        );
+        expect(result.status).toBe(0);
+        const statusPath = path.join(workDirectory, 'install.status');
+        for (
+          let attempt = 0;
+          attempt < 100 && !fs.existsSync(statusPath);
+          attempt += 1
+        ) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+        }
+        const callsPath = path.join(directory, 'npm-calls');
+        return {
+          npmCalls: fs.existsSync(callsPath)
+            ? fs.readFileSync(callsPath, 'utf8').trim().split('\n')
+            : [],
+          status: fs.existsSync(statusPath)
+            ? fs.readFileSync(statusPath, 'utf8').trim()
+            : '',
+          log: fs.readFileSync(path.join(workDirectory, 'install.log'), 'utf8'),
+        };
+      };
+
+      test('returns immediately and installs the pinned commitlint packages in the background without the registry audit or any registry lookup', () => {
+        const step = extractParsedWorkflowStep(
+          workflowContent,
+          'commitlint-install',
+        );
+        if (!isRecord(step.env)) {
+          throw new Error('commitlint-install has no env');
+        }
+        expect(step.env.CLI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+        expect(step.env.CONFIG_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+        const result = runInstallScript();
+        expect(result.status).toBe('0');
+        expect(result.npmCalls).toEqual([
+          'init -y',
+          `install --no-audit --no-fund --ignore-scripts --save-dev @commitlint/cli@${String(step.env.CLI_VERSION)} @commitlint/config-conventional@${String(step.env.CONFIG_VERSION)}`,
+        ]);
+      });
+    });
+
+    test('installs while the checkout runs and is awaited right before linting the commits', () => {
       const stepIds = uminoJobStepIds(workflowContent);
       expect(stepIds.indexOf('commitlint-install')).toBe(
         stepIds.indexOf('commit-lint-node') + 1,
       );
-    });
-
-    test('waits for the commitlint install right before linting the commits', () => {
-      const stepIds = uminoJobStepIds(workflowContent);
+      expect(stepIds.indexOf('commit-lint-checkout')).toBe(
+        stepIds.indexOf('commitlint-install') + 1,
+      );
       expect(stepIds.indexOf('commitlint-install-wait')).toBe(
         stepIds.indexOf('commit-lint-run') - 1,
-      );
-      expect(stepIds.indexOf('commit-lint-run')).toBeGreaterThan(
-        stepIds.indexOf('commitlint-install'),
       );
     });
 

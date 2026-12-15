@@ -212,16 +212,6 @@ jobs:
         with:
           assignees: HiromiShikata
           repo-token: ${{ steps.app-token.outputs.token }}
-      - name: Checkout code
-        id: commit-lint-checkout
-        if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
       - name: Use Node.js
         id: commit-lint-node
         if: >-
@@ -237,6 +227,16 @@ jobs:
         run: |
           mkdir -p /tmp/commitlint-run
           nohup setsid bash -c 'cd /tmp/commitlint-run && npm init -y && npm install --no-audit --no-fund --ignore-scripts --save-dev "@commitlint/cli@$CLI_VERSION" "@commitlint/config-conventional@$CONFIG_VERSION"; echo $? > install.status.tmp && mv install.status.tmp install.status' > /tmp/commitlint-run/install.log 2>&1 &
+      - name: Checkout code
+        id: commit-lint-checkout
+        if: >-
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - name: Check for DONTMERGE
         id: dont-merge
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
