@@ -315,22 +315,10 @@ jobs:
         continue-on-error: true
         env:
           GIT_AUTH_TOKEN: ${{ github.token }}
-        run: |
-          GIT_AUTH_HEADER=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
-          echo "::add-mask::$GIT_AUTH_HEADER"
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $GIT_AUTH_HEADER"
-          set -o pipefail
-          ./gitleaks detect --no-color \
-            --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
-            --config=.gitleaks.toml \
-            --verbose \
-            --redact 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
-          if grep -q ' ERR ' "$RUNNER_TEMP/gitleaks.log"; then
-            echo "gitleaks reported an error, so the pull request commits were not fully scanned" >&2
-            exit 1
-          fi
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITLEAKS_LOG: ${{ runner.temp }}/gitleaks.log
+        run: bash scripts/pull-request-gitleaks.sh
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
         id: linked-issues-app-token

@@ -84,6 +84,7 @@ jobs:
             "scripts/pull-request-check-gate.sh"
             "scripts/check-dont-merge-marker.sh"
             "scripts/pull-request-commit-lint.sh"
+            "scripts/pull-request-gitleaks.sh"
             "scripts/pull-request-title-check.sh"
             "scripts/pull-request-title-recheck.sh"
             "scripts/add-url-item-to-project-board.sh"
