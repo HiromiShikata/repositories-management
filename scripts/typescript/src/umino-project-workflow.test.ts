@@ -294,6 +294,20 @@ const extractParsedWorkflowStep = (
   return step;
 };
 
+const uminoJobStepIds = (workflowContent: string): string[] => {
+  const workflow: unknown = yaml.load(workflowContent);
+  if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
+    throw new Error('workflow has no jobs map');
+  }
+  const uminoJob = workflow.jobs['umino-job'];
+  if (!isRecord(uminoJob) || !isUnknownArray(uminoJob.steps)) {
+    throw new Error('umino-job has no steps list');
+  }
+  return uminoJob.steps.map((step) =>
+    isRecord(step) && typeof step.id === 'string' ? step.id : '',
+  );
+};
+
 describe('umino-project.yml workflow', () => {
   const workflowContent = fs.readFileSync(
     path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
@@ -2054,7 +2068,7 @@ describe('umino-project.yml live issue state gate', () => {
       expect(workflowContent).not.toContain('commitlint-cache');
     });
 
-    test('installs pinned commitlint versions without the registry audit', () => {
+    test('installs pinned commitlint versions in the background right after Node is set up', () => {
       const step = extractParsedWorkflowStep(
         workflowContent,
         'commitlint-install',
@@ -2069,6 +2083,56 @@ describe('umino-project.yml live issue state gate', () => {
       expect(step.run).toContain(
         '@commitlint/config-conventional@$CONFIG_VERSION',
       );
+      expect(step.run.trimEnd().endsWith('&')).toBe(true);
+      const stepIds = uminoJobStepIds(workflowContent);
+      expect(stepIds.indexOf('commitlint-install')).toBe(
+        stepIds.indexOf('commit-lint-node') + 1,
+      );
+    });
+
+    test('waits for the commitlint install right before linting the commits', () => {
+      const stepIds = uminoJobStepIds(workflowContent);
+      expect(stepIds.indexOf('commitlint-install-wait')).toBe(
+        stepIds.indexOf('commit-lint-run') - 1,
+      );
+      expect(stepIds.indexOf('commit-lint-run')).toBeGreaterThan(
+        stepIds.indexOf('commitlint-install'),
+      );
+    });
+
+    describe('wait for the commitlint install script', () => {
+      const runWaitScript = (
+        status: string | null,
+      ): { exitCode: number | null; stdout: string } => {
+        const step = extractParsedWorkflowStep(
+          workflowContent,
+          'commitlint-install-wait',
+        );
+        if (typeof step.run !== 'string') {
+          throw new Error('commitlint-install-wait has no run script');
+        }
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-'));
+        fs.writeFileSync(path.join(directory, 'install.log'), 'install log\n');
+        if (status !== null) {
+          fs.writeFileSync(path.join(directory, 'install.status'), status);
+        }
+        const result = spawnSync(
+          'bash',
+          ['-e', '-c', step.run.split('/tmp/commitlint-run').join(directory)],
+          { encoding: 'utf8', timeout: 20000 },
+        );
+        return { exitCode: result.status, stdout: result.stdout };
+      };
+
+      test('passes and prints the install log when the install succeeded', () => {
+        const result = runWaitScript('0\n');
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toBe('install log\n');
+      });
+
+      test('fails when the install failed', () => {
+        expect(runWaitScript('1\n').exitCode).not.toBe(0);
+      });
     });
 
     describe('gitleaks run script', () => {
