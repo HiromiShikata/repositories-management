@@ -490,7 +490,8 @@ fi
     if (scenario.ghCalled) {
       const recorded = readFileSync(argumentsFile, 'utf8');
       expect(recorded).toContain('event=schedule');
-      expect(recorded).toContain('status=success');
+      expect(recorded).toContain('per_page=100');
+      expect(recorded).not.toContain('status=');
       expect(recorded).toContain(
         'repos/owner/repository/actions/workflows/repositories-management.yml/runs',
       );
@@ -512,7 +513,10 @@ test('the previous successful scheduled run is the newest run with conclusion su
     mkdirSync(stubDirectory);
     runGit(repository, ['init', '-q', '-b', 'main']);
     const commits: CommitSpec[] = [
-      { hoursAgo: 200, files: [workflowRelativePath, 'README.md', 'src/app.ts'] },
+      {
+        hoursAgo: 200,
+        files: [workflowRelativePath, 'README.md', 'src/app.ts'],
+      },
       { hoursAgo: 50, files: ['.github/dependabot.yml'] },
       { hoursAgo: 30, files: ['README.md'] },
     ];

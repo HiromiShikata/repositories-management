@@ -46,7 +46,7 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
   exit 1
 fi
 
-since_run="$(gh api "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0] | select(. != null) | "\(.head_sha) \(.created_at)"')"
+since_run="$(gh api "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '[.workflow_runs[] | select(.conclusion == "success")][0] | select(. != null) | "\(.head_sha) \(.created_at)"')"
 since_sha="${since_run%% *}"
 since_time=""
 if [ -n "$since_run" ]; then
