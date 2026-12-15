@@ -220,6 +220,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Use Node.js
         id: commit-lint-node
@@ -262,43 +263,18 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
-      - name: Resolve commitlint cache key
-        id: commitlint-cache-key
-        if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
-        run: |
-          set -euo pipefail
-          CLI_VERSION=$(npm view @commitlint/cli version)
-          CONFIG_VERSION=$(npm view @commitlint/config-conventional version)
-          {
-            echo "cli-version=${CLI_VERSION}"
-            echo "config-version=${CONFIG_VERSION}"
-            echo "key=${CLI_VERSION}-${CONFIG_VERSION}"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore commitlint install
-        id: commitlint-cache-restore
-        if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: /tmp/commitlint-run
-          key: commitlint-${{ runner.os }}-${{ steps.commitlint-cache-key.outputs.key }}
       - name: Install commitlint
         id: commitlint-install
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
         env:
-          CLI_VERSION: ${{ steps.commitlint-cache-key.outputs.cli-version }}
-          CONFIG_VERSION: ${{ steps.commitlint-cache-key.outputs.config-version }}
+          CLI_VERSION: 21.3.0
+          CONFIG_VERSION: 21.3.0
         run: |
-          if [ -x /tmp/commitlint-run/node_modules/.bin/commitlint ]; then
-            echo "commitlint restored from cache"
-            exit 0
-          fi
           mkdir -p /tmp/commitlint-run
           cd /tmp/commitlint-run
           npm init -y
-          npm install --no-fund --ignore-scripts --save-dev "@commitlint/cli@$CLI_VERSION" "@commitlint/config-conventional@$CONFIG_VERSION"
+          npm install --no-audit --no-fund --ignore-scripts --save-dev "@commitlint/cli@$CLI_VERSION" "@commitlint/config-conventional@$CONFIG_VERSION"
       - name: Lint commits
         id: commit-lint-run
         if: >-
@@ -328,12 +304,24 @@ jobs:
       - name: Run gitleaks on PR commits
         id: gitleaks-run
         continue-on-error: true
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
         run: |
-          ./gitleaks detect \
+          GIT_AUTH_HEADER=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+          echo "::add-mask::$GIT_AUTH_HEADER"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $GIT_AUTH_HEADER"
+          set -o pipefail
+          ./gitleaks detect --no-color \
             --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
             --config=.gitleaks.toml \
             --verbose \
-            --redact
+            --redact 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
+          if grep -q ' ERR ' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "gitleaks reported an error, so the pull request commits were not fully scanned" >&2
+            exit 1
+          fi
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
         id: linked-issues-app-token
