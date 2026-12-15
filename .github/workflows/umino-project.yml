@@ -69,6 +69,8 @@ jobs:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
           private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
           owner: HiromiShikata
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
       - name: Read live issue state
         id: live-issue-state
         if: github.event_name == 'issues'
