@@ -47,6 +47,10 @@ const vulnerableLockfileRanges = [
   { packageName: 'cross-spawn', vulnerableRange: '>=7.0.0 <7.1.0' },
   { packageName: 'glob', vulnerableRange: '>=9.0.0 <14.0.2' },
   {
+    packageName: 'semver',
+    vulnerableRange: '<5.7.3 || >=6.0.0 <6.3.2 || >=7.0.0 <7.8.6',
+  },
+  {
     packageName: 'minimatch',
     vulnerableRange: '>=7.0.0 <11.0.1 || >=11.0.6 <11.0.10',
   },
