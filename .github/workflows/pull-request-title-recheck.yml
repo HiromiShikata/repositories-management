@@ -21,12 +21,17 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 7
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base-revision
           persist-credentials: false
       - name: Re-run umino-job for the current pull request title
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/pull-request-title-recheck.sh
+        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-title-recheck.sh"
