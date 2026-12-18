@@ -6,20 +6,19 @@ type WorkflowStep = Record<string, unknown>;
 type WorkflowJob = Record<string, unknown>;
 type Workflow = Record<string, unknown>;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const repositoryRoot = path.join(__dirname, '../../..');
 
 const readWorkflow = (relativePath: string): Workflow => {
   const parsed: unknown = yaml.load(
     fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8'),
   );
-  if (
-    parsed === null ||
-    typeof parsed !== 'object' ||
-    Array.isArray(parsed)
-  ) {
+  if (!isRecord(parsed)) {
     throw new Error(`expected ${relativePath} to parse as a workflow map`);
   }
-  return parsed as Workflow;
+  return parsed;
 };
 
 const asJobs = (
@@ -27,17 +26,27 @@ const asJobs = (
   relativePath: string,
 ): Record<string, WorkflowJob> => {
   const jobs = workflow.jobs;
-  if (jobs === null || typeof jobs !== 'object' || Array.isArray(jobs)) {
+  if (!isRecord(jobs)) {
     throw new Error(`expected ${relativePath} to declare jobs`);
   }
-  return jobs as Record<string, WorkflowJob>;
+  return Object.fromEntries(
+    Object.entries(jobs).map(([jobName, job]) => {
+      if (!isRecord(job)) {
+        throw new Error(`expected ${relativePath} job ${jobName} to be a map`);
+      }
+      return [jobName, job];
+    }),
+  );
 };
 
 const asSteps = (job: WorkflowJob, jobName: string): WorkflowStep[] => {
   if (!Array.isArray(job.steps)) {
     throw new Error(`expected ${jobName} to declare steps`);
   }
-  return job.steps as WorkflowStep[];
+  if (!job.steps.every(isRecord)) {
+    throw new Error(`expected ${jobName} steps to be maps`);
+  }
+  return job.steps;
 };
 
 const checkoutAtBaseRevision = (
@@ -52,18 +61,24 @@ const checkoutAtBaseRevision = (
       typeof step.with === 'object' &&
       step.with !== null &&
       !Array.isArray(step.with) &&
-      (step.with as Record<string, unknown>).ref ===
-        '${{ github.event.pull_request.base.sha }}'
+      isRecord(step.with) &&
+      step.with.ref === '${{ github.event.pull_request.base.sha }}'
     );
   });
   if (checkout === undefined) {
     throw new Error(`${context} has no checkout of github.event.pull_request.base.sha`);
   }
-  const options = checkout.with as Record<string, unknown>;
+  if (!isRecord(checkout.with)) {
+    throw new Error(`${context} checkout options are not a map`);
+  }
+  const options = checkout.with;
   expect(typeof options.path).toBe('string');
   expect(options.path).not.toBe('');
   expect(options['persist-credentials']).toBe(false);
-  return options.path as string;
+  if (typeof options.path !== 'string') {
+    throw new Error(`${context} checkout path is not a string`);
+  }
+  return options.path;
 };
 
 const assertRunsFromBaseRevision = (
