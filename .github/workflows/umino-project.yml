@@ -236,25 +236,21 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Checkout base revision scripts
-        id: base-revision-checkout
+      - name: Export base revision checks
+        id: base-revision-export
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base-revision
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /scripts/
-            /.github/workflows/configs/commitlint.config.cjs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base-revision"
+          git -C "$GITHUB_WORKSPACE" archive "$BASE_SHA" scripts .github/workflows/configs .gitleaks.toml | tar -x -C "$RUNNER_TEMP/base-revision"
       - name: Check for DONTMERGE
         id: dont-merge
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/check-dont-merge-marker.sh" "$GITHUB_WORKSPACE"
+        run: bash "$RUNNER_TEMP/base-revision/scripts/check-dont-merge-marker.sh" "$GITHUB_WORKSPACE"
       - uses: nearform-actions/github-action-check-linked-issues@da25b46705a9da660023ab77cb0e5672a65e2910 # v1.9.0
         id: nearform-linked-issues
         if: false
@@ -275,13 +271,13 @@ jobs:
           PR_TITLE=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq .title)
           export PR_TITLE
           git log --format=%s "origin/$DEFAULT_BRANCH..HEAD" > "$RUNNER_TEMP/commit-subjects.txt"
-          "$GITHUB_WORKSPACE/base-revision/scripts/reject-bare-issue-number-references.sh" "$RUNNER_TEMP/commit-subjects.txt"
+          "$RUNNER_TEMP/base-revision/scripts/reject-bare-issue-number-references.sh" "$RUNNER_TEMP/commit-subjects.txt"
       - name: Check PR title follows conventional commit format
         id: commit-lint-title
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-title-check.sh"
+        run: bash "$RUNNER_TEMP/base-revision/scripts/pull-request-title-check.sh"
         env:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -309,8 +305,8 @@ jobs:
           DEFAULT_BRANCH_REF: origin/${{ github.event.repository.default_branch }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           COMMITLINT_BIN: /tmp/commitlint-run/node_modules/.bin/commitlint
-          COMMITLINT_CONFIG: ${{ github.workspace }}/base-revision/.github/workflows/configs/commitlint.config.cjs
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-commit-lint.sh"
+          COMMITLINT_CONFIG: ${{ runner.temp }}/base-revision/.github/workflows/configs/commitlint.config.cjs
+        run: bash "$RUNNER_TEMP/base-revision/scripts/pull-request-commit-lint.sh"
       - name: Download and verify gitleaks binary
         id: gitleaks-download
         continue-on-error: true
@@ -331,7 +327,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITLEAKS_LOG: ${{ runner.temp }}/gitleaks.log
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-gitleaks.sh"
+        # Gitleaks scans commit history; copy the base config so the PR cannot supply its own allowlist.
+        run: |
+          test -f "$RUNNER_TEMP/base-revision/.gitleaks.toml" || { echo "Base gitleaks config export is missing" >&2; exit 1; }
+          cp "$RUNNER_TEMP/base-revision/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml" || { echo "Failed to copy the base gitleaks config" >&2; exit 1; }
+          bash "$RUNNER_TEMP/base-revision/scripts/pull-request-gitleaks.sh"
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
         id: linked-issues-app-token
@@ -363,7 +363,7 @@ jobs:
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && (github.event.action == 'synchronize' || github.event.action == 'reopened') && github.repository != 'HiromiShikata/test-repository' && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'app/dependabot' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         working-directory: base
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/check-pull-request-linked-issues-runner.sh"
+        run: bash "$RUNNER_TEMP/base-revision/scripts/check-pull-request-linked-issues-runner.sh"
         env:
           GH_TOKEN: ${{ steps.linked-issues-app-token.outputs.token }}
           ACCOUNT_OWNER: HiromiShikata
@@ -380,4 +380,4 @@ jobs:
           LINKED_ISSUES_CHECKOUT_OUTCOME: ${{ steps.linked-issues-checkout.outcome }}
           LINKED_ISSUES_OUTCOME: ${{ steps.linked-issues.outcome }}
           DONT_MERGE_OUTCOME: ${{ steps.dont-merge.outcome }}
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-check-gate.sh"
+        run: bash "$RUNNER_TEMP/base-revision/scripts/pull-request-check-gate.sh"
