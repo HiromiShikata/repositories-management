@@ -39,6 +39,7 @@ type Scenario = {
   commits: CommitSpec[];
   since: 'none' | 'unknown' | number;
   sinceRunNeedsPagination?: boolean;
+  extraSuccessfulRunLines?: number;
   ghExitCode?: number;
   syncEntries?: string[];
   sinceRunHoursAgo?: number;
@@ -328,11 +329,22 @@ const scenarios: Scenario[] = [
     name: 'a previous successful run beyond the first page of runs is still used',
     event: 'schedule',
     weekday: '2',
-    commits: [baseline, { hoursAgo: 30, files: ['renovate.json'] }],
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
     since: 0,
     sinceRunNeedsPagination: true,
     expectedStatus: 'success',
-    expectedLine: 'distribute=true',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
+  },
+  {
+    name: 'a long list of successful runs does not abort the gate',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
+    since: 0,
+    extraSuccessfulRunLines: 5000,
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
     ghCalled: true,
   },
   {
@@ -447,6 +459,9 @@ if [ "$GH_EXIT_CODE" != "0" ]; then
 fi
 if [ -n "$GH_SINCE_SHA" ] && { [ "\${GH_SINCE_NEEDS_PAGINATION:-0}" != 1 ] || [[ " $* " == *" --paginate "* ]]; }; then
   printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
+  for ((line = 0; line < GH_EXTRA_RUN_LINES; line += 1)); do
+    printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
+  done
 fi
 `,
       { mode: 0o755 },
@@ -463,6 +478,7 @@ fi
         GH_EXIT_CODE: String(scenario.ghExitCode ?? 0),
         GH_SINCE_SHA: sinceSha,
         GH_SINCE_NEEDS_PAGINATION: scenario.sinceRunNeedsPagination ? '1' : '0',
+        GH_EXTRA_RUN_LINES: String(scenario.extraSuccessfulRunLines ?? 0),
         GH_SINCE_TIME: new Date(
           Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
         ).toISOString(),
