@@ -125,7 +125,7 @@ const rootFromOutput = (outputPath: string): string => {
 };
 
 describe('base revision bootstrap', () => {
-  test('skips a check absent from the bootstrap base without running the PR copy', () => {
+  test('exports a valid base without scripts and skips the PR copy', () => {
     const fixture = createRepository(
       undefined,
       '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
@@ -133,6 +133,9 @@ describe('base revision bootstrap', () => {
     try {
       const exportResult = runExport(fixture, fixture.baseSha);
       expect(exportResult.status).toBe(0);
+      expect(existsSync(path.join(fixture.runnerTemp, 'run-base-check.sh'))).toBe(
+        true,
+      );
       const checkResult = runBaseCheck(fixture, rootFromOutput(fixture.outputPath));
       expect(checkResult.status).toBe(0);
       expect(`${checkResult.stdout}${checkResult.stderr}`).toContain(

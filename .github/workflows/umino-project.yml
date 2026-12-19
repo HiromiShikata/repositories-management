@@ -245,13 +245,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          git -C "$GITHUB_WORKSPACE" cat-file -e "$BASE_SHA^{commit}" || {
+            echo "base commit $BASE_SHA is not available" >&2
+            exit 1
+          }
           root="$RUNNER_TEMP/base-revision"
           rm -rf "$root"
           mkdir -p "$root"
           present=()
           for path in scripts .github/workflows/configs .gitleaks.toml; do
-            tree_paths=$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only "$BASE_SHA" -- "$path")
-            if [ -n "$tree_paths" ]; then
+            listing=$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only "$BASE_SHA" -- "$path")
+            if [ -n "$listing" ]; then
               present+=("$path")
             fi
           done
