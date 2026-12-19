@@ -8,6 +8,7 @@
 # the per-issue job then skips the issues created by non-bot users.
 # Inputs, read from the environment:
 #   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
+#   REPO_LIST_TOKEN    optional; token used only for the repository list read; defaults to GH_TOKEN
 #   ORG_NAME           owner (a user or an organization); default HiromiShikata
 #   PROJECT_V2_NODE_ID optional; when set, only that one project board is read instead of every open board
 # Logs counts only. Repository names are never printed, because the logs of a public repository are public.
@@ -78,7 +79,7 @@ AUTO_ADD_REPOSITORIES=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
   '[.[].nodes[] | select(.enabled == true) | .name | select(startswith($prefix)) | ltrimstr($prefix)] | unique | .[]' \
   <<< "$BOARD_WORKFLOWS")
 
-REPOSITORY_LINES=$(gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived,repositoryTopics \
+REPOSITORY_LINES=$(GH_TOKEN="${REPO_LIST_TOKEN:-$GH_TOKEN}" gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived,repositoryTopics \
   --jq '.[] | select(.isArchived == false) | [.name, ([.repositoryTopics[]?.name] | index("'"$BOARD_AUTO_ADD_TOPIC"'") != null | tostring)] | @tsv') \
   || fail_with_message "could not list the repositories of the owner"
 
