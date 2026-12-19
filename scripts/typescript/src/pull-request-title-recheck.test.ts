@@ -75,4 +75,13 @@ describe('pull-request-title-recheck.sh', () => {
     expect(result.status).toBe(0);
     expect(calls).toContain('run rerun 123 -R HiromiShikata/example');
   });
+
+  test('passes the repository to the matching run lookup', () => {
+    const { calls } = runRecheck('same-head');
+    const runListCall = calls
+      .split('\n')
+      .find((call) => call.startsWith('run list'));
+    expect(runListCall).toContain('run list --workflow umino-project.yml');
+    expect(runListCall).toContain('-R HiromiShikata/example');
+  });
 });
