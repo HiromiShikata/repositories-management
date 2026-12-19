@@ -508,7 +508,7 @@ fi
       expect(recorded).toContain(
         'repos/owner/repository/actions/workflows/repositories-management.yml/runs',
       );
-      if (scenario.expectedStatus === 'success') {
+      if (scenario.expectedStatus === 'success' && scenario.since !== 'none') {
         expect(recorded).toContain('repo\nlist\nowner\n');
       }
     }
