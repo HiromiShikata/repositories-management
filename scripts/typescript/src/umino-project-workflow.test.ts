@@ -1039,7 +1039,7 @@ describe('umino-project.yml workflow', () => {
       action: string;
       runsWhenVariableIsNotTrue: boolean;
     }[] = [
-      { action: 'opened', runsWhenVariableIsNotTrue: false },
+      { action: 'opened', runsWhenVariableIsNotTrue: true },
       { action: 'reopened', runsWhenVariableIsNotTrue: true },
       { action: 'review_requested', runsWhenVariableIsNotTrue: false },
       { action: 'labeled', runsWhenVariableIsNotTrue: false },
