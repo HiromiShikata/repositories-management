@@ -7,7 +7,11 @@ const scriptPath = path.join(
 );
 
 test.each([
-  ['quote style at the same position is a real change', '-a = "x"\n+a = \'x\'\n', 1],
+  [
+    'quote style at the same position is a real change',
+    '-a = "x"\n+a = \'x\'\n',
+    1,
+  ],
   [
     'quote change that alters shell expansion is a real change',
     '-echo "$HOME"\n+echo \'$HOME\'\n',
