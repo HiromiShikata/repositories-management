@@ -203,6 +203,11 @@ describe('dependency-pull-request-approval', () => {
       updateRepos: { result: 'failure', outputs: {} },
       expected: true,
     },
+    {
+      name: 'is skipped when update-repos was cancelled',
+      updateRepos: { result: 'cancelled', outputs: {} },
+      expected: false,
+    },
   ])('$name', ({ updateRepos, expected }) => {
     expect(runsWith(gate('success', 'true'), updateRepos)).toBe(expected);
   });

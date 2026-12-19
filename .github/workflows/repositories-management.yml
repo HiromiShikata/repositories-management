@@ -184,7 +184,7 @@ jobs:
 
   dependency-pull-request-approval:
     needs: [distribution-gate, update-repos]
-    if: ${{ always() && needs.distribution-gate.result == 'success' && needs.distribution-gate.outputs.distribute == 'true' }}
+    if: ${{ always() && needs.distribution-gate.result == 'success' && needs.distribution-gate.outputs.distribute == 'true' && needs.update-repos.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
