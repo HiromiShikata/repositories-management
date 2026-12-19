@@ -234,7 +234,7 @@ jobs:
             for PR_URL in $PR_URLS; do
               PR_NUMBER="${PR_URL##*/}"
               HEAD_SHA=$(gh api "repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" --jq '.head.sha') || { echo "Warning: Failed to read $PR_URL"; continue; }
-              CHECK_STATE=$("$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
+              CHECK_STATE=$(GH_TOKEN="$GH_OWNER_TOKEN" "$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
               if [ "$CHECK_STATE" = "nochecks" ] || [ "$CHECK_STATE" = "failing" ]; then
                 echo "Skipping $PR_URL because its check state is $CHECK_STATE"
                 continue
@@ -439,7 +439,7 @@ jobs:
           }
           already_required_status_check_contexts() {
             local repository_slug="$1" default_branch="$2" body
-            body="$(gh_admin_api GET "https://api.github.com/repos/$repository_slug/branches/$default_branch/protection" "" "200 404" "$GH_APP_TOKEN")" || return $?
+            body="$(gh_admin_api GET "https://api.github.com/repos/$repository_slug/branches/$default_branch/protection" "" "200 404")" || return $?
             printf '%s' "$body" | jq -r 'if type == "object" and (.required_status_checks | type) == "object" then ((.required_status_checks.contexts // [])[]) else empty end'
           }
           PULL_REQUEST_ACTIVITY_CUTOFF="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -458,7 +458,7 @@ jobs:
               return 0
             fi
             for head_sha in $head_shas; do
-              reported_contexts="$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$repository_slug/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[].name')" || return 1
+              reported_contexts="$(gh api "repos/$repository_slug/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[].name')" || return 1
               reported_contexts="$(printf '%s\n' "$reported_contexts" | LC_ALL=C sort -u)"
               if [ "$is_first_pull_request" = "true" ]; then
                 common_contexts="$reported_contexts"
@@ -600,7 +600,7 @@ jobs:
               sleep 5s
               continue
             fi
-            REQUIRED_CONTEXT_LINES="$(GH_TOKEN="$GH_APP_TOKEN" "$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            REQUIRED_CONTEXT_LINES="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
             if [ "$REQUEST_EXIT_CODE" -ne 0 ] || [ -z "$REQUIRED_CONTEXT_LINES" ]; then
               if printf '%s\n' "$ALREADY_REQUIRED_CONTEXTS" | grep -Fxq 'ci'; then
                 echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO, and it already requires the ci status check, so it is not reconfigured; continuing with the remaining repositories"
