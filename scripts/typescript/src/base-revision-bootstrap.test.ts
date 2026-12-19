@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -109,6 +110,7 @@ const createRepository = (
   const runnerTemp = mkdtempSync(path.join(tmpdir(), 'base-revision-runner-'));
   const markerPath = path.join(directory, 'marker');
   const outputPath = path.join(runnerTemp, 'output');
+  const baseCheckoutPath = path.join(directory, 'base-checkout');
   writeFileSync(outputPath, '');
   execFileSync('git', ['-C', directory, 'init', '--quiet']);
   git(directory, 'config', 'user.email', 'test@example.com');
@@ -125,6 +127,20 @@ const createRepository = (
   git(directory, 'add', '.');
   git(directory, 'commit', '--quiet', '-m', 'base');
   const baseSha = git(directory, 'rev-parse', 'HEAD');
+  mkdirSync(baseCheckoutPath, { recursive: true });
+  if (scriptContent !== undefined) {
+    mkdirSync(path.join(baseCheckoutPath, 'scripts'), { recursive: true });
+    copyFileSync(
+      path.join(directory, 'scripts/pull-request-check-gate.sh'),
+      path.join(baseCheckoutPath, 'scripts/pull-request-check-gate.sh'),
+    );
+  }
+  if (baseIgnoreContent !== undefined) {
+    copyFileSync(
+      path.join(directory, '.gitleaksignore'),
+      path.join(baseCheckoutPath, '.gitleaksignore'),
+    );
+  }
   const pullRequestScriptPath = path.join(
     directory,
     'scripts/pull-request-check-gate.sh',
@@ -134,13 +150,18 @@ const createRepository = (
   return { directory, baseSha, markerPath, outputPath, runnerTemp };
 };
 
-const runExport = (fixture: ReturnType<typeof createRepository>, baseSha: string) =>
+const runExport = (
+  fixture: ReturnType<typeof createRepository>,
+  baseSha: string,
+  outcome = 'success',
+) =>
   spawnSync('bash', ['-c', exportRun], {
     cwd: fixture.directory,
     encoding: 'utf8',
     env: {
       ...process.env,
       BASE_SHA: baseSha,
+      BASE_CHECKOUT_OUTCOME: outcome,
       GITHUB_OUTPUT: fixture.outputPath,
       GITHUB_WORKSPACE: fixture.directory,
       RUNNER_TEMP: fixture.runnerTemp,
@@ -260,7 +281,7 @@ describe('base revision bootstrap', () => {
       '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
     );
     try {
-      const exportResult = runExport(fixture, 'missing-base-sha');
+      const exportResult = runExport(fixture, 'missing-base-sha', 'failure');
       expect(exportResult.status).not.toBe(0);
       expect(existsSync(path.join(fixture.runnerTemp, 'run-base-check.sh'))).toBe(
         false,

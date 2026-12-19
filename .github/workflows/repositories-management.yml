@@ -140,8 +140,10 @@ jobs:
             BRANCH_NAME="project-common/update-common-files-$(date +%Y%m%d%H%M%S)"
             DEFAULT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
             git switch -c $BRANCH_NAME
-            git remote set-url origin https://x-access-token:$APP_TOKEN@github.com/$ORG_NAME/$REPO.git
-            git push origin $BRANCH_NAME
+            git remote set-url origin "https://github.com/$ORG_NAME/$REPO.git"
+            AUTH_HEADER=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+            echo "::add-mask::$AUTH_HEADER"
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_HEADER" git push origin "$BRANCH_NAME"
             EXPECTED_PR_URL_PREFIX="https://github.com/$ORG_NAME/$REPO/pull/"
             PR_URL=""
             if PR_CREATE_OUTPUT=$(GH_TOKEN=$APP_TOKEN gh pr create --repo "$ORG_NAME/$REPO" --base "$DEFAULT_BRANCH" --head "$BRANCH_NAME" --title "autogen: updated common files in $ORG_NAME" --body "This PR has been created automatically. \nLog: $ACTION_LINK" 2>&1); then
