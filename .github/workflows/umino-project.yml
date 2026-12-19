@@ -372,7 +372,10 @@ jobs:
           ROOT: ${{ steps.base-revision-export.outputs.root }}
         # Gitleaks scans commit history; copy the base config so the PR cannot supply its own allowlist.
         run: |
-          if [ -f "$ROOT/scripts/pull-request-gitleaks.sh" ]; then test -f "$ROOT/.gitleaks.toml" && cp "$ROOT/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml"; fi
+          if [ -f "$ROOT/scripts/pull-request-gitleaks.sh" ]; then
+            if [ ! -f "$ROOT/.gitleaks.toml" ]; then echo "base .gitleaks.toml is missing" >&2; exit 1; fi
+            cp "$ROOT/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml" || exit 1
+          fi
           "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-gitleaks.sh
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
@@ -395,6 +398,10 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/check-pull-request-linked-issues-runner.sh
+            /scripts/typescript/
       - name: Check linked issues in pull request description
         id: linked-issues
         if: >-
@@ -420,7 +427,7 @@ jobs:
           LINKED_ISSUES_CHECKOUT_OUTCOME: ${{ steps.linked-issues-checkout.outcome }}
           LINKED_ISSUES_OUTCOME: ${{ steps.linked-issues.outcome }}
           DONT_MERGE_OUTCOME: ${{ steps.dont-merge.outcome }}
-          BASE_REVISION_EXPORT_OUTCOME: ${{ steps.base-revision-export.outcome }}
           ROOT: ${{ steps.base-revision-export.outputs.root }}
         run: |
+          if [ ! -f "$ROOT/scripts/pull-request-check-gate.sh" ] && [ -d "$ROOT/scripts" ]; then echo "base has check scripts but no pull-request-check-gate.sh" >&2; exit 1; fi
           "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-check-gate.sh

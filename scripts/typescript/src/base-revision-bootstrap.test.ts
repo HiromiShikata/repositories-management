@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -41,6 +42,22 @@ if (exportStep?.run === undefined) {
 }
 
 const exportRun = exportStep.run;
+
+const runForStep = (id: string): string => {
+  const step = steps.find((candidate) => candidate.id === id);
+  if (step?.run === undefined) {
+    throw new Error(`The ${id} step has no run script.`);
+  }
+  return step.run;
+};
+
+const gitleaksRun = runForStep('gitleaks-run');
+const gateRun = steps.find(
+  (step) => step.run?.includes('scripts/pull-request-check-gate.sh'),
+)?.run;
+if (gateRun === undefined) {
+  throw new Error('The pull request check gate step has no run script.');
+}
 
 const git = (directory: string, ...arguments_: string[]): string =>
   execFileSync('git', ['-C', directory, ...arguments_], {
@@ -124,6 +141,23 @@ const rootFromOutput = (outputPath: string): string => {
   return rootLine.slice('root='.length);
 };
 
+const runWorkflowScript = (
+  script: string,
+  root: string,
+  runnerTemp: string,
+  workspace: string,
+) =>
+  spawnSync('bash', ['-c', script], {
+    cwd: workspace,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_WORKSPACE: workspace,
+      ROOT: root,
+      RUNNER_TEMP: runnerTemp,
+    },
+  });
+
 describe('base revision bootstrap', () => {
   test('exports a valid base without scripts and skips the PR copy', () => {
     const fixture = createRepository(
@@ -199,6 +233,74 @@ describe('base revision bootstrap', () => {
     } finally {
       rmSync(fixture.directory, { recursive: true, force: true });
       rmSync(fixture.runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('fails gitleaks when the base script has no configuration', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gitleaks-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gitleaks-runner-'));
+    const root = path.join(workspace, 'base');
+    const markerPath = path.join(workspace, 'marker');
+    try {
+      mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'scripts/pull-request-gitleaks.sh'),
+        `#!/usr/bin/env bash\ntouch "${markerPath}"\n`,
+      );
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
+      );
+      const result = spawnSync('bash', ['-c', gitleaksRun], {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_WORKSPACE: workspace,
+          MARKER_PATH: markerPath,
+          ROOT: root,
+          RUNNER_TEMP: runnerTemp,
+        },
+      });
+      expect(result.status).not.toBe(0);
+      expect(existsSync(markerPath)).toBe(false);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('fails the gate for partial scripts and skips a bootstrap base', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gate-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gate-runner-'));
+    const partialRoot = path.join(workspace, 'partial-base');
+    const bootstrapRoot = path.join(workspace, 'bootstrap-base');
+    try {
+      mkdirSync(path.join(partialRoot, 'scripts'), { recursive: true });
+      mkdirSync(bootstrapRoot, { recursive: true });
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
+      const partialResult = runWorkflowScript(
+        gateRun,
+        partialRoot,
+        runnerTemp,
+        workspace,
+      );
+      expect(partialResult.status).not.toBe(0);
+
+      const bootstrapResult = runWorkflowScript(
+        gateRun,
+        bootstrapRoot,
+        runnerTemp,
+        workspace,
+      );
+      expect(bootstrapResult.status).toBe(0);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
     }
   });
 });
