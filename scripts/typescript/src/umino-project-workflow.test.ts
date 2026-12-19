@@ -186,13 +186,13 @@ const substituteGithubEventIdentifiers = (
     .replace(
       /vars\.BOARD_AUTO_ADD/g,
       event.boardAutoAddVariable === undefined
-        ? 'null'
+        ? JSON.stringify('')
         : JSON.stringify(event.boardAutoAddVariable),
     )
     .replace(
       /github\.event\.issue\.user\.type/g,
       event.issueAuthorType === undefined
-        ? 'null'
+        ? JSON.stringify('')
         : JSON.stringify(event.issueAuthorType),
     )
     .replace(
@@ -312,6 +312,7 @@ describe('umino-project.yml workflow', () => {
       action: 'opened',
       repository: 'HiromiShikata/some-repo',
       actor: 'HiromiShikata',
+      issueAuthorType: 'User',
     };
 
     test('runs for a normal actor in a normal repository', () => {
@@ -323,14 +324,84 @@ describe('umino-project.yml workflow', () => {
       expect(conditionResult).toBe(true);
     });
 
-    test('runs for an opened issue when board auto-add is enabled for a non-Bot author', () => {
-      expect(
-        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, {
+    test.each([
+      {
+        caseName:
+          'BOARD_AUTO_ADD true, opened issue, human author, no assignee',
+        event: {
           ...baseSimulatedEvent,
           boardAutoAddVariable: 'true',
-          issueAuthorType: 'User',
-        }),
-      ).toBe(true);
+          issueAssigneeLogins: [],
+        },
+        expected: false,
+      },
+      {
+        caseName:
+          'BOARD_AUTO_ADD true, opened issue, human author, owner assigned',
+        event: {
+          ...baseSimulatedEvent,
+          boardAutoAddVariable: 'true',
+          issueAssigneeLogins: ['HiromiShikata'],
+        },
+        expected: false,
+      },
+      {
+        caseName: 'BOARD_AUTO_ADD true, opened issue, Bot author',
+        event: {
+          ...baseSimulatedEvent,
+          boardAutoAddVariable: 'true',
+          issueAuthorType: 'Bot',
+          issueAssigneeLogins: [],
+        },
+        expected: true,
+      },
+      {
+        caseName: 'BOARD_AUTO_ADD unset, opened issue, human author',
+        event: {
+          ...baseSimulatedEvent,
+          boardAutoAddVariable: undefined,
+          issueAssigneeLogins: [],
+        },
+        expected: true,
+      },
+      {
+        caseName: 'BOARD_AUTO_ADD true, reopened issue, human author',
+        event: {
+          ...baseSimulatedEvent,
+          action: 'reopened',
+          boardAutoAddVariable: 'true',
+          issueAssigneeLogins: [],
+        },
+        expected: true,
+      },
+      {
+        caseName:
+          'pull request opened with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI unset',
+        event: {
+          ...baseSimulatedEvent,
+          eventName: 'pull_request',
+          issueState: null,
+          pullRequestState: 'open',
+          pullRequestChecksInRepositoryCi: undefined,
+        },
+        expected: true,
+      },
+      {
+        caseName:
+          'pull request opened with PULL_REQUEST_CHECKS_IN_REPOSITORY_CI true',
+        event: {
+          ...baseSimulatedEvent,
+          eventName: 'pull_request',
+          issueState: null,
+          pullRequestState: 'open',
+          pullRequestChecksInRepositoryCi: 'true',
+        },
+        expected: false,
+      },
+    ])('evaluates $caseName to $expected', ({ event, expected }) => {
+      expect(
+        evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, event),
+      ).toBe(expected);
     });
 
     test('excludes dependabot[bot] actor', () => {
@@ -1436,7 +1507,7 @@ describe('umino-project.yml umino-job condition remains enabled with BOARD_AUTO_
       caseName:
         'human-created issue opened in a repository whose board auto-adds issues',
       event: { ...humanIssueEvent, boardAutoAddVariable: 'true' },
-      expected: true,
+      expected: false,
     },
     {
       caseName:
@@ -1534,7 +1605,7 @@ describe('umino-project.yml umino-job skips issues the owner was auto-assigned',
       caseName:
         'human-created issue opened in a board-auto-add repository, not assigned to anyone',
       event: { ...humanOpenedIssueEvent, issueAssigneeLogins: [] },
-      expected: true,
+      expected: false,
     },
     {
       caseName:
@@ -1543,7 +1614,7 @@ describe('umino-project.yml umino-job skips issues the owner was auto-assigned',
         ...humanOpenedIssueEvent,
         issueAssigneeLogins: ['someone-else'],
       },
-      expected: true,
+      expected: false,
     },
     {
       caseName:
