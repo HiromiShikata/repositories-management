@@ -71,8 +71,16 @@ if echo "$DATA_ARG" | grep -q "clearProjectV2ItemFieldValue"; then
     fi
     exit 0
   fi
+  if [ "$STUB_CLEAR_NO_DATA" = "1" ]; then
+    echo '{"message":"unexpected response without data"}'
+    exit 0
+  fi
   echo '{"data":{"clearProjectV2ItemFieldValue":{"clientMutationId":null}}}'
 else
+  if [ "$STUB_QUERY_GRAPHQL_ERROR" = "1" ]; then
+    echo '{"errors":[{"message":"stub query error"}]}'
+    exit 0
+  fi
   if echo "$DATA_ARG" | grep -q "pullRequest"; then
     ENTITY=pullRequest
   else
@@ -1470,6 +1478,31 @@ describe('umino-project.yml workflow', () => {
       );
       expect(result.exitCode).not.toBe(0);
       expect(result.requests).toHaveLength(1);
+    });
+
+    test('fails when the project items query returns GraphQL errors', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_QUERY_GRAPHQL_ERROR: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.requests).toHaveLength(1);
+    });
+
+    test('fails when the clear response carries no data', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_CLEAR_NO_DATA: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
     });
 
     test('fails when the clear request returns an HTTP error status', () => {
