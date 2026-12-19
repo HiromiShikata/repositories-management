@@ -46,15 +46,15 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
   exit 1
 fi
 
-since_run="$(gh api "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '[.workflow_runs[] | select(.conclusion == "success")][0] | select(. != null) | "\(.head_sha) \(.created_at)"')"
+successful_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | "\(.head_sha) \(.created_at)"')"
+since_run="${successful_runs%%$'\n'*}"
+if [ -z "$since_run" ]; then
+  echo "Distributing: no successful scheduled run of $workflow_file was found, so the changes since the last distribution cannot be bounded."
+  decide true
+  exit 0
+fi
 since_sha="${since_run%% *}"
-since_time=""
-if [ -n "$since_run" ]; then
-  since_time="${since_run#* }"
-fi
-if [ -z "$since_time" ]; then
-  since_time="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-fi
+since_time="${since_run#* }"
 
 repository_owner="${repository%%/*}"
 repository_list_token="${GATE_REPOSITORY_LIST_TOKEN:?GATE_REPOSITORY_LIST_TOKEN is required}"
@@ -63,15 +63,6 @@ if [ -n "$new_repository" ]; then
   echo "Distributing: repository $new_repository was created after $since_time."
   decide true
   exit 0
-fi
-
-if [ -z "$since_sha" ]; then
-  since_sha="$(git rev-list -1 --before="24 hours ago" HEAD)"
-  if [ -z "$since_sha" ]; then
-    echo "Distributing: no earlier successful scheduled run and no commit older than 24 hours."
-    decide true
-    exit 0
-  fi
 fi
 
 if ! git cat-file -e "${since_sha}^{commit}" 2>/dev/null; then

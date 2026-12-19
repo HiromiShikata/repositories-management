@@ -38,6 +38,8 @@ type Scenario = {
   weekday?: string;
   commits: CommitSpec[];
   since: 'none' | 'unknown' | number;
+  sinceRunNeedsPagination?: boolean;
+  extraSuccessfulRunLines?: number;
   ghExitCode?: number;
   syncEntries?: string[];
   sinceRunHoursAgo?: number;
@@ -207,7 +209,7 @@ const scenarios: Scenario[] = [
     ghCalled: true,
   },
   {
-    name: 'empty gh answer with only an older watched change does not distribute',
+    name: 'empty gh answer with only an older watched change distributes',
     event: 'schedule',
     weekday: '2',
     commits: [
@@ -217,7 +219,7 @@ const scenarios: Scenario[] = [
     ],
     since: 'none',
     expectedStatus: 'success',
-    expectedLine: 'distribute=false',
+    expectedLine: 'distribute=true',
     ghCalled: true,
   },
   {
@@ -294,14 +296,14 @@ const scenarios: Scenario[] = [
     ghCalled: true,
   },
   {
-    name: 'without a previous run a repository older than 24 hours does not distribute',
+    name: 'without a previous run a repository older than 24 hours distributes',
     event: 'schedule',
     weekday: '2',
     commits: [baseline, { hoursAgo: 48, files: ['src/app.ts'] }],
     since: 'none',
     repositories: [{ name: 'older-repository', hoursAgo: 40 }],
     expectedStatus: 'success',
-    expectedLine: 'distribute=false',
+    expectedLine: 'distribute=true',
     ghCalled: true,
   },
   {
@@ -322,6 +324,28 @@ const scenarios: Scenario[] = [
     since: 0,
     repositoryListToken: '',
     expectedStatus: 'failure',
+  },
+  {
+    name: 'a previous successful run beyond the first page of runs is still used',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
+    since: 0,
+    sinceRunNeedsPagination: true,
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
+  },
+  {
+    name: 'a long list of successful runs does not abort the gate',
+    event: 'schedule',
+    weekday: '2',
+    commits: [baseline, { hoursAgo: 1, files: ['README.md'] }],
+    since: 0,
+    extraSuccessfulRunLines: 5000,
+    expectedStatus: 'success',
+    expectedLine: 'distribute=false',
+    ghCalled: true,
   },
   {
     name: 'an unknown event name fails without output',
@@ -433,8 +457,11 @@ if [ "$GH_EXIT_CODE" != "0" ]; then
   echo "gh failed" >&2
   exit "$GH_EXIT_CODE"
 fi
-if [ -n "$GH_SINCE_SHA" ]; then
+if [ -n "$GH_SINCE_SHA" ] && { [ "\${GH_SINCE_NEEDS_PAGINATION:-0}" != 1 ] || [[ " $* " == *" --paginate "* ]]; }; then
   printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
+  for ((line = 0; line < GH_EXTRA_RUN_LINES; line += 1)); do
+    printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
+  done
 fi
 `,
       { mode: 0o755 },
@@ -450,6 +477,8 @@ fi
         GH_ARGS_FILE: argumentsFile,
         GH_EXIT_CODE: String(scenario.ghExitCode ?? 0),
         GH_SINCE_SHA: sinceSha,
+        GH_SINCE_NEEDS_PAGINATION: scenario.sinceRunNeedsPagination ? '1' : '0',
+        GH_EXTRA_RUN_LINES: String(scenario.extraSuccessfulRunLines ?? 0),
         GH_SINCE_TIME: new Date(
           Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
         ).toISOString(),
@@ -495,7 +524,7 @@ fi
       expect(recorded).toContain(
         'repos/owner/repository/actions/workflows/repositories-management.yml/runs',
       );
-      if (scenario.expectedStatus === 'success') {
+      if (scenario.expectedStatus === 'success' && scenario.since !== 'none') {
         expect(recorded).toContain('repo\nlist\nowner\n');
       }
     }

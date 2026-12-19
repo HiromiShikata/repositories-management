@@ -43,7 +43,13 @@ const clearNextActionDateRunScript = (workflowContent: string): string => {
 const curlStubForClearNextActionDate = `#!/bin/bash
 PREV_ARG=""
 DATA_ARG=""
+FAIL_FLAG=0
 for ARG in "$@"; do
+  case "$ARG" in
+    -f|--fail|--fail-with-body)
+      FAIL_FLAG=1
+      ;;
+  esac
   case "$PREV_ARG" in
     --data|-d)
       DATA_ARG="$ARG"
@@ -58,11 +64,50 @@ echo "$N" > "$STUB_CURL_DATA_DIR/count"
 printf '%s' "$DATA_ARG" > "$STUB_CURL_DATA_DIR/$N"
 
 if echo "$DATA_ARG" | grep -q "clearProjectV2ItemFieldValue"; then
+  if [ "$STUB_CLEAR_HTTP_FAIL" = "1" ]; then
+    printf '%s\n' '<html>502 Bad Gateway</html>'
+    if [ "$FAIL_FLAG" = "1" ]; then
+      exit 22
+    fi
+    exit 0
+  fi
+  if [ "$STUB_CLEAR_NO_DATA" = "1" ]; then
+    echo '{"message":"unexpected response without data"}'
+    exit 0
+  fi
   echo '{"data":{"clearProjectV2ItemFieldValue":{"clientMutationId":null}}}'
-elif echo "$DATA_ARG" | grep -q "pullRequest"; then
-  echo '{"data":{"repository":{"pullRequest":{"projectItems":{"nodes":[{"id":"PVTI_stubItemId"}]}}}}}'
 else
-  echo '{"data":{"repository":{"issue":{"projectItems":{"nodes":[{"id":"PVTI_stubItemId"}]}}}}}'
+  if [ "$STUB_QUERY_GRAPHQL_ERROR" = "1" ]; then
+    echo '{"errors":[{"message":"stub query error"}]}'
+    exit 0
+  fi
+  if echo "$DATA_ARG" | grep -q "pullRequest"; then
+    ENTITY=pullRequest
+  else
+    ENTITY=issue
+  fi
+  OTHER_BOARD_ITEM='{"id":"PVTI_otherBoardItem","project":{"id":"PVT_otherProjectId"}}'
+  SELECTED_BOARD_ITEM='{"id":"PVTI_stubItemId","project":{"id":"PVT_stubProjectId"}}'
+  if [ "$STUB_NO_BOARD_ITEM" = "1" ]; then
+    NODES="[$OTHER_BOARD_ITEM]"
+    HAS_NEXT_PAGE=false
+    END_CURSOR=null
+  elif [ "$STUB_PAGINATED" = "1" ]; then
+    if echo "$DATA_ARG" | grep -q '"cursor":"CURSOR_1"'; then
+      NODES="[$SELECTED_BOARD_ITEM]"
+      HAS_NEXT_PAGE=false
+      END_CURSOR=null
+    else
+      NODES="[$OTHER_BOARD_ITEM]"
+      HAS_NEXT_PAGE=true
+      END_CURSOR='"CURSOR_1"'
+    fi
+  else
+    NODES="[$OTHER_BOARD_ITEM,$SELECTED_BOARD_ITEM]"
+    HAS_NEXT_PAGE=false
+    END_CURSOR=null
+  fi
+  printf '{"data":{"repository":{"%s":{"projectItems":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":%s}}}}}\n' "$ENTITY" "$HAS_NEXT_PAGE" "$END_CURSOR" "$NODES"
 fi
 `;
 
@@ -72,7 +117,13 @@ const runClearNextActionDateStep = (
   prNumber: string,
   issueNumber: string,
   clearFieldId = 'PVTF_stubFieldId',
-): { exitCode: number | null; stderr: string; firstQueryData: string } => {
+  stubEnvironment: Record<string, string> = {},
+): {
+  exitCode: number | null;
+  stderr: string;
+  firstQueryData: string;
+  requests: string[];
+} => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'clear-next-action-'));
   try {
     const stubDirectory = path.join(sandbox, 'bin');
@@ -97,16 +148,20 @@ const runClearNextActionDateStep = (
         PROJECT_V2_ID: 'PVT_stubProjectId',
         CLEAR_FIELD_ID: clearFieldId,
         STUB_CURL_DATA_DIR: curlDataDir,
+        ...stubEnvironment,
       },
     });
-    const firstDataPath = path.join(curlDataDir, '1');
-    const firstQueryData = fs.existsSync(firstDataPath)
-      ? fs.readFileSync(firstDataPath, 'utf8')
-      : '';
+    const requestCount = fs.existsSync(path.join(curlDataDir, 'count'))
+      ? Number(fs.readFileSync(path.join(curlDataDir, 'count'), 'utf8'))
+      : 0;
+    const requests = Array.from({ length: requestCount }, (_unused, index) =>
+      fs.readFileSync(path.join(curlDataDir, String(index + 1)), 'utf8'),
+    );
     return {
       exitCode: result.status,
       stderr: result.stderr,
-      firstQueryData,
+      firstQueryData: requests[0] ?? '',
+      requests,
     };
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -868,6 +923,7 @@ describe('umino-project.yml workflow', () => {
 
     test.each([
       ['edited', false],
+      ['opened', true],
       ['synchronize', true],
       ['reopened', true],
     ])(
@@ -915,13 +971,13 @@ describe('umino-project.yml workflow', () => {
       expect(conditionResult).toBe(true);
     });
 
-    test('skips opened event so impl agent can edit PR body before check runs', () => {
+    test('runs on opened event so a pull request without a linked issue cannot pass unchecked', () => {
       const conditionResult = evaluateIfConditionForSimulatedEvent(
         checkJobIfCondition,
         { ...baseSimulatedEvent, action: 'opened' },
       );
 
-      expect(conditionResult).toBe(false);
+      expect(conditionResult).toBe(true);
     });
 
     test('skips labeled event so impl agent can edit PR body before check runs', () => {
@@ -991,7 +1047,7 @@ describe('umino-project.yml workflow', () => {
       action: string;
       runsWhenVariableIsNotTrue: boolean;
     }[] = [
-      { action: 'opened', runsWhenVariableIsNotTrue: false },
+      { action: 'opened', runsWhenVariableIsNotTrue: true },
       { action: 'reopened', runsWhenVariableIsNotTrue: true },
       { action: 'review_requested', runsWhenVariableIsNotTrue: false },
       { action: 'labeled', runsWhenVariableIsNotTrue: false },
@@ -1379,6 +1435,86 @@ describe('umino-project.yml workflow', () => {
       expect(result.stderr).toBe('');
       expect(result.firstQueryData).not.toContain('pullRequest');
       expect(result.firstQueryData).toContain('99');
+    });
+
+    test('clears the field of the item on the selected board when another board lists first', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+      );
+      expect(result.exitCode).toBe(0);
+      const clearRequest = result.requests[result.requests.length - 1];
+      expect(clearRequest).toContain('clearProjectV2ItemFieldValue');
+      expect(clearRequest).toContain('PVTI_stubItemId');
+      expect(clearRequest).not.toContain('PVTI_otherBoardItem');
+    });
+
+    test('finds the selected board item on a later page of project items', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_PAGINATED: '1' },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.requests).toHaveLength(3);
+      expect(result.requests[0]).not.toContain('CURSOR_1');
+      expect(result.requests[1]).toContain('CURSOR_1');
+      expect(result.requests[2]).toContain('PVTI_stubItemId');
+    });
+
+    test('fails without clearing when the selected board has no item for the issue', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_NO_BOARD_ITEM: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.requests).toHaveLength(1);
+    });
+
+    test('fails when the project items query returns GraphQL errors', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_QUERY_GRAPHQL_ERROR: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.requests).toHaveLength(1);
+    });
+
+    test('fails when the clear response carries no data', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_CLEAR_NO_DATA: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
+    });
+
+    test('fails when the clear request returns an HTTP error status', () => {
+      const result = runClearNextActionDateStep(
+        workflowContent,
+        'issues',
+        '',
+        '99',
+        'PVTF_stubFieldId',
+        { STUB_CLEAR_HTTP_FAIL: '1' },
+      );
+      expect(result.exitCode).not.toBe(0);
     });
 
     test('sends no GraphQL request when the selected board has no clear field', () => {

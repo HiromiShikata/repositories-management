@@ -6,6 +6,6 @@ added=$(mktemp)
 input=$(mktemp)
 trap 'rm -f "$removed" "$added" "$input"' EXIT
 cat > "$input"
-grep '^-' "$input" | grep -v '^--- ' | sed 's/^-//' | sed -E "s/[\"']/Q/g" > "$removed" || true
-grep '^+' "$input" | grep -v '^+++ ' | sed 's/^+//' | sed -E "s/[\"']/Q/g" > "$added" || true
+grep '^-' "$input" | grep -v '^--- ' | sed 's/^-//' > "$removed" || true
+grep '^+' "$input" | grep -v '^+++ ' | sed 's/^+//' > "$added" || true
 cmp -s "$removed" "$added"
