@@ -47,7 +47,7 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
 fi
 
 successful_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | "\(.head_sha) \(.created_at)"')"
-since_run="$(printf '%s\n' "$successful_runs" | head -n 1)"
+since_run="${successful_runs%%$'\n'*}"
 if [ -z "$since_run" ]; then
   echo "Distributing: no successful scheduled run of $workflow_file was found, so the changes since the last distribution cannot be bounded."
   decide true
