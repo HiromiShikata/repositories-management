@@ -46,23 +46,39 @@ const resolveReference = (
   throw new Error(`unsupported reference: ${reference}`);
 };
 
+const evaluateComparison = (
+  comparisonText: string,
+  needs: Record<string, NeedState>,
+): boolean => {
+  const comparison = /^([A-Za-z0-9_.-]+)\s*(==|!=)\s*'([^']*)'$/.exec(
+    comparisonText,
+  );
+  if (!comparison) throw new Error(`unsupported expression: ${comparisonText}`);
+  const left = resolveReference(comparison[1], needs);
+  const equal = left.toLowerCase() === comparison[3].toLowerCase();
+  return comparison[2] === '==' ? equal : !equal;
+};
+
 const evaluateExpression = (
   expression: string,
   needs: Record<string, NeedState>,
 ): boolean => {
   const wrapped = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(expression);
   const inner = (wrapped ? wrapped[1] : expression).trim();
-  if (/\b(success|failure|always|cancelled)\s*\(/.test(inner)) {
+  if (/\b(success|failure|cancelled)\s*\(/.test(inner)) {
     throw new Error(`status functions are not supported: ${inner}`);
   }
-  const comparison = /^([A-Za-z0-9_.-]+)\s*(==|!=)\s*'([^']*)'$/.exec(inner);
-  if (!comparison) throw new Error(`unsupported expression: ${inner}`);
-  const left = resolveReference(comparison[1], needs);
-  const equal = left.toLowerCase() === comparison[3].toLowerCase();
-  const conditionHolds = comparison[2] === '==' ? equal : !equal;
-  const implicitSuccess = Object.values(needs).every(
-    (need) => need.result === 'success',
-  );
+  const terms = inner.split('&&').map((term) => term.trim());
+  const alwaysRuns = terms.includes('always()');
+  if (inner.includes('always(') && !alwaysRuns) {
+    throw new Error(`always() must be a top-level term: ${inner}`);
+  }
+  const conditionHolds = terms
+    .filter((term) => term !== 'always()')
+    .every((term) => evaluateComparison(term, needs));
+  const implicitSuccess =
+    alwaysRuns ||
+    Object.values(needs).every((need) => need.result === 'success');
   return implicitSuccess && conditionHolds;
 };
 
@@ -105,7 +121,6 @@ const successful: NeedState = { result: 'success', outputs: {} };
 
 const distributedJobs = [
   'update-repos',
-  'dependency-pull-request-approval',
   'label-sync',
   'secrets-sync',
   'repository-config',
@@ -158,5 +173,53 @@ describe('repository-config', () => {
         'update-repos': { result, outputs: {} },
       }),
     ).toBe(false);
+  });
+});
+
+describe('dependency-pull-request-approval', () => {
+  test('waits for update-repos to finish before approving the pull requests it created', () => {
+    expect(getNeeds(getJob('dependency-pull-request-approval'))).toEqual(
+      expect.arrayContaining(['distribution-gate', 'update-repos']),
+    );
+  });
+
+  const runsWith = (
+    gateState: NeedState,
+    updateReposState: NeedState,
+  ): boolean =>
+    jobRuns('dependency-pull-request-approval', {
+      'distribution-gate': gateState,
+      'update-repos': updateReposState,
+    });
+
+  test.each([
+    {
+      name: 'runs when update-repos succeeded',
+      updateRepos: { result: 'success', outputs: {} },
+      expected: true,
+    },
+    {
+      name: 'still runs when update-repos failed partway',
+      updateRepos: { result: 'failure', outputs: {} },
+      expected: true,
+    },
+    {
+      name: 'is skipped when update-repos was cancelled',
+      updateRepos: { result: 'cancelled', outputs: {} },
+      expected: false,
+    },
+  ])('$name', ({ updateRepos, expected }) => {
+    expect(runsWith(gate('success', 'true'), updateRepos)).toBe(expected);
+  });
+
+  test.each([
+    {
+      name: 'the gate declined distribution',
+      gateState: gate('success', 'false'),
+    },
+    { name: 'the gate failed', gateState: gate('failure') },
+    { name: 'the gate was skipped', gateState: gate('skipped') },
+  ])('is skipped when $name', ({ gateState }) => {
+    expect(runsWith(gateState, successful)).toBe(false);
   });
 });
