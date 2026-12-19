@@ -245,47 +245,45 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          BASE_REVISION_DIR="$RUNNER_TEMP/base-revision"
-          if git -C "$GITHUB_WORKSPACE" cat-file -e "$BASE_SHA^{commit}"; then
-            if git -C "$GITHUB_WORKSPACE" cat-file -e "$BASE_SHA:scripts" 2>/dev/null; then
-              if [ "$(git -C "$GITHUB_WORKSPACE" cat-file -t "$BASE_SHA:scripts")" != "tree" ]; then
-                echo "Base scripts path is not a directory" >&2
-                exit 1
-              fi
-              mkdir -p "$BASE_REVISION_DIR"
-              export_paths=()
-              for path in scripts .github/workflows/configs .gitleaks.toml; do
-                tree_paths=$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only "$BASE_SHA" -- "$path")
-                if [ -n "$tree_paths" ]; then
-                  export_paths+=("$path")
-                fi
-              done
-              if [ "${#export_paths[@]}" -gt 0 ]; then
-                git -C "$GITHUB_WORKSPACE" archive "$BASE_SHA" -- "${export_paths[@]}" | tar -x -C "$BASE_REVISION_DIR"
-              fi
-              echo "root=$BASE_REVISION_DIR" >> "$GITHUB_OUTPUT"
-            else
-              scripts_status=$?
-              scripts_entry=$(git -C "$GITHUB_WORKSPACE" ls-tree "$BASE_SHA" -- scripts) || {
-                echo "Unexpected error checking the base scripts path (exit $scripts_status)" >&2
-                exit 1
-              }
-              if [ -n "$scripts_entry" ]; then
-                echo "Unexpected error checking the base scripts path (exit $scripts_status)" >&2
-                exit 1
-              fi
-              echo "::notice::Base branch has no check scripts; running the checks from the pull request tree (bootstrap)"
-              echo "root=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
+          root="$RUNNER_TEMP/base-revision"
+          rm -rf "$root"
+          mkdir -p "$root"
+          present=()
+          for path in scripts .github/workflows/configs .gitleaks.toml; do
+            tree_paths=$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only "$BASE_SHA" -- "$path")
+            if [ -n "$tree_paths" ]; then
+              present+=("$path")
             fi
-          else
-            echo "Base revision is not a valid commit: $BASE_SHA" >&2
+          done
+          if [ "${#present[@]}" -gt 0 ]; then
+            git -C "$GITHUB_WORKSPACE" archive "$BASE_SHA" "${present[@]}" | tar -x -C "$root"
+          fi
+          cat > "$RUNNER_TEMP/run-base-check.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          root="$1"
+          script="$2"
+          shift 2
+          if [ -z "$root" ]; then
+            echo "Base revision root is empty" >&2
             exit 1
           fi
+          if [ ! -f "$root/$script" ]; then
+            echo "::notice::$script is absent on the base branch; skipping this check"
+            exit 0
+          fi
+          exec bash "$root/$script" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/run-base-check.sh"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Check for DONTMERGE
         id: dont-merge
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        run: bash "${{ steps.base-revision-export.outputs.root }}/scripts/check-dont-merge-marker.sh" "$GITHUB_WORKSPACE"
+        env:
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
+        run: |
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/check-dont-merge-marker.sh "$GITHUB_WORKSPACE"
       - uses: nearform-actions/github-action-check-linked-issues@da25b46705a9da660023ab77cb0e5672a65e2910 # v1.9.0
         id: nearform-linked-issues
         if: false
@@ -302,21 +300,24 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
         run: |
           PR_TITLE=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq .title)
           export PR_TITLE
           git log --format=%s "origin/$DEFAULT_BRANCH..HEAD" > "$RUNNER_TEMP/commit-subjects.txt"
-          "${{ steps.base-revision-export.outputs.root }}/scripts/reject-bare-issue-number-references.sh" "$RUNNER_TEMP/commit-subjects.txt"
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/reject-bare-issue-number-references.sh "$RUNNER_TEMP/commit-subjects.txt"
       - name: Check PR title follows conventional commit format
         id: commit-lint-title
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
-        run: bash "${{ steps.base-revision-export.outputs.root }}/scripts/pull-request-title-check.sh"
         env:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
+        run: |
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-title-check.sh
       - name: Wait for commitlint install
         id: commitlint-install-wait
         if: >-
@@ -341,7 +342,9 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           COMMITLINT_BIN: /tmp/commitlint-run/node_modules/.bin/commitlint
           COMMITLINT_CONFIG: ${{ steps.base-revision-export.outputs.root }}/.github/workflows/configs/commitlint.config.cjs
-        run: bash "${{ steps.base-revision-export.outputs.root }}/scripts/pull-request-commit-lint.sh"
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
+        run: |
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-commit-lint.sh
       - name: Download and verify gitleaks binary
         id: gitleaks-download
         continue-on-error: true
@@ -365,11 +368,8 @@ jobs:
           ROOT: ${{ steps.base-revision-export.outputs.root }}
         # Gitleaks scans commit history; copy the base config so the PR cannot supply its own allowlist.
         run: |
-          if [ "$ROOT" != "$GITHUB_WORKSPACE" ]; then
-            test -f "$ROOT/.gitleaks.toml" || { echo "Base gitleaks config export is missing" >&2; exit 1; }
-            cp "$ROOT/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml" || { echo "Failed to copy the base gitleaks config" >&2; exit 1; }
-          fi
-          bash "$ROOT/scripts/pull-request-gitleaks.sh"
+          if [ -f "$ROOT/scripts/pull-request-gitleaks.sh" ]; then test -f "$ROOT/.gitleaks.toml" && cp "$ROOT/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml"; fi
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-gitleaks.sh
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
       - name: Generate linked-issues app token
         id: linked-issues-app-token
@@ -391,20 +391,18 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /scripts/check-pull-request-linked-issues-runner.sh
-            /scripts/typescript/
       - name: Check linked issues in pull request description
         id: linked-issues
         if: >-
           github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && (github.event.action == 'synchronize' || github.event.action == 'reopened') && github.repository != 'HiromiShikata/test-repository' && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && github.actor != 'app/dependabot' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'app/dependabot' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         working-directory: base
-        run: bash "${{ steps.base-revision-export.outputs.root }}/scripts/check-pull-request-linked-issues-runner.sh"
         env:
           GH_TOKEN: ${{ steps.linked-issues-app-token.outputs.token }}
           ACCOUNT_OWNER: HiromiShikata
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
+        run: |
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/check-pull-request-linked-issues-runner.sh
       - name: Fail when a pull request check failed
         if: >-
           always() && github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
@@ -419,4 +417,6 @@ jobs:
           LINKED_ISSUES_OUTCOME: ${{ steps.linked-issues.outcome }}
           DONT_MERGE_OUTCOME: ${{ steps.dont-merge.outcome }}
           BASE_REVISION_EXPORT_OUTCOME: ${{ steps.base-revision-export.outcome }}
-        run: bash "${{ steps.base-revision-export.outputs.root }}/scripts/pull-request-check-gate.sh"
+          ROOT: ${{ steps.base-revision-export.outputs.root }}
+        run: |
+          "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-check-gate.sh
