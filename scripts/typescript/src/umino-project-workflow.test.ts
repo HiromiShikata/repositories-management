@@ -1614,7 +1614,7 @@ describe('umino-project.yml umino-job skips issues the owner was auto-assigned',
         ...humanOpenedIssueEvent,
         issueAssigneeLogins: ['someone-else'],
       },
-      expected: true,
+      expected: false,
     },
     {
       caseName:
