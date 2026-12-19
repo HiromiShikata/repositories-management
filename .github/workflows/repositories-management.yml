@@ -32,13 +32,25 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Generate hs-bot-gh-ap installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
+          owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Decide whether to distribute
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           GATE_EVENT_NAME: ${{ github.event_name }}
           GATE_REPOSITORY: ${{ github.repository }}
-          GATE_REPOSITORY_LIST_TOKEN: ${{ secrets.GH_TOKEN }}
+          GATE_REPOSITORY_LIST_TOKEN: ${{ steps.app-token.outputs.token }}
         run: scripts/workflow-distribution-gate.sh
 
   update-repos:
@@ -66,13 +78,17 @@ jobs:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
           private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
           owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Sync Files to All repositories
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
-          GITHUB_USER=$(curl -s -H "Authorization: token $GH_BOT_TOKEN" https://api.github.com/user | jq -r '.login')
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
+          REPO_LIST=$(GH_TOKEN="$APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
             ".github/workflows/pull-request-title-recheck.yml"
@@ -110,9 +126,9 @@ jobs:
             )
           for REPO in $REPO_LIST; do
             echo "REPO: $REPO"
-            "$GITHUB_WORKSPACE/scripts/common-file-sync-pull-request-cleanup.sh" "$ORG_NAME" "$REPO" || echo "Warning: cleanup of previous common file pull requests and branches did not fully complete for $REPO"
+            GH_TOKEN="$APP_TOKEN" "$GITHUB_WORKSPACE/scripts/common-file-sync-pull-request-cleanup.sh" "$ORG_NAME" "$REPO" || echo "Warning: cleanup of previous common file pull requests and branches did not fully complete for $REPO"
 
-            gh repo clone $ORG_NAME/$REPO
+            GH_TOKEN="$APP_TOKEN" gh repo clone $ORG_NAME/$REPO
 
             for FILE in "${FILES_TO_SYNC[@]}"; do
               DIRECTORY=$(dirname $FILE)
@@ -187,8 +203,6 @@ jobs:
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
-    env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -196,7 +210,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Generate hs-bot-gh-ap installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
+          owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Approve dependency update pull requests
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
           REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
@@ -210,8 +239,8 @@ jobs:
                 echo "Skipping $PR_URL because its check state is $CHECK_STATE"
                 continue
               fi
-              gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
-              gh pr merge --auto --squash "$PR_URL" || gh pr merge --squash "$PR_URL" || echo "Warning: Failed to merge $PR_URL"
+              GH_TOKEN="$GH_OWNER_TOKEN" gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
+              GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash "$PR_URL" || GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash "$PR_URL" || echo "Warning: Failed to merge $PR_URL"
             done
           done
 
@@ -227,13 +256,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Generate hs-bot-gh-ap installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
+          owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
 
       - name: Install GitHub Label Sync
         run: npm install -g github-label-sync@3.0.0
 
       - name: Sync Labels
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
           for repo in $(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | .name'); do
@@ -255,10 +296,24 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
+      - name: Generate hs-bot-gh-ap installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
+          owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Upsert hs-bot-gh-ap App credentials to all non-archived repos
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           for REPO in $REPO_LIST; do
             echo "REPO: $REPO"
             gh secret set HS_BOT_GH_AP_APP_ID --body "$HS_BOT_GH_AP_APP_ID" -R "$ORG_NAME/$REPO"
@@ -284,24 +339,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Generate hs-bot-gh-ap installation token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
+          owner: HiromiShikata
+      - name: Verify App token identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Prepare rate-limit-aware admin API helper
         run: |
           cat > /tmp/gh_admin_api.sh <<'HELPER'
           GH_ADMIN_API_FORBIDDEN_EXIT_CODE=3
           gh_admin_api() {
             local method="$1" url="$2" data="$3" ok_codes="$4"
+            local auth_token="${5:-$GH_TOKEN}"
             local hdr body status remaining reset retry now wait_seconds
             while true; do
               hdr="$(mktemp)"
               if [ -n "$data" ]; then
                 body="$(curl -sS -X "$method" -D "$hdr" \
-                  -H "Authorization: token $GH_TOKEN" \
+                  -H "Authorization: token $auth_token" \
                   -H "Accept: application/vnd.github+json" \
                   -H "X-GitHub-Api-Version: 2022-11-28" \
                   "$url" -d "$data" -w $'\n%{http_code}')"
               else
                 body="$(curl -sS -X "$method" -D "$hdr" \
-                  -H "Authorization: token $GH_TOKEN" \
+                  -H "Authorization: token $auth_token" \
                   -H "Accept: application/vnd.github+json" \
                   -H "X-GitHub-Api-Version: 2022-11-28" \
                   "$url" -w $'\n%{http_code}')"
@@ -371,7 +439,7 @@ jobs:
           }
           already_required_status_check_contexts() {
             local repository_slug="$1" default_branch="$2" body
-            body="$(gh_admin_api GET "https://api.github.com/repos/$repository_slug/branches/$default_branch/protection" "" "200 404")" || return $?
+            body="$(gh_admin_api GET "https://api.github.com/repos/$repository_slug/branches/$default_branch/protection" "" "200 404" "$GH_APP_TOKEN")" || return $?
             printf '%s' "$body" | jq -r 'if type == "object" and (.required_status_checks | type) == "object" then ((.required_status_checks.contexts // [])[]) else empty end'
           }
           PULL_REQUEST_ACTIVITY_CUTOFF="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -385,12 +453,12 @@ jobs:
             if [ -n "$head_ref_prefix" ]; then
               head_jq=".[] | select((.head.ref // \"\") | startswith(\"$head_ref_prefix\")) | .head.sha"
             fi
-            head_shas="$(gh api "repos/$repository_slug/pulls?state=open&per_page=100" --jq "$head_jq")" || return 1
+            head_shas="$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$repository_slug/pulls?state=open&per_page=100" --jq "$head_jq")" || return 1
             if [ -z "$head_shas" ]; then
               return 0
             fi
             for head_sha in $head_shas; do
-              reported_contexts="$(gh api "repos/$repository_slug/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[].name')" || return 1
+              reported_contexts="$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$repository_slug/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[].name')" || return 1
               reported_contexts="$(printf '%s\n' "$reported_contexts" | LC_ALL=C sort -u)"
               if [ "$is_first_pull_request" = "true" ]; then
                 common_contexts="$reported_contexts"
@@ -403,7 +471,7 @@ jobs:
           }
           default_branch_has_common_workflow() {
             local repository_slug="$1" lookup_output
-            if lookup_output="$(gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>&1)"; then
+            if lookup_output="$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>&1)"; then
               return 0
             fi
             case "$lookup_output" in
@@ -446,10 +514,12 @@ jobs:
           }
           HELPER
       - name: Update repository settings for all repositories
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork | jq -r '.[] | select(.isArchived == false) | [.name, (.isPrivate | tostring), (.isFork | tostring)] | @tsv')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork | jq -r '.[] | select(.isArchived == false) | [.name, (.isPrivate | tostring), (.isFork | tostring)] | @tsv')
           FAILED_REPOS=""
           CONSIDERED_COUNT=0
           CONFIGURED_COUNT=0
@@ -476,10 +546,12 @@ jobs:
           report_fleet_loop_outcome "merge settings" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
       - name: Update branch protection settings for all repositories
         if: ${{ !cancelled() }}
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork,defaultBranchRef | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring), .defaultBranchRef.name] | @tsv')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork,defaultBranchRef | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring), .defaultBranchRef.name] | @tsv')
           BRANCH_PROTECTION_PAYLOAD='{ "required_status_checks": { "strict": false, "contexts": ["umino-job"] }, "enforce_admins": false, "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": false }, "restrictions": null, "required_linear_history": false, "allow_force_pushes": false, "allow_deletions": false, "required_conversation_resolution": true }'
           # termux-app has classic branch protection disabled repository-wide because its default branch is guarded by a repository ruleset instead of classic branch protection, so this request can never succeed there.
           RULESET_PROTECTED_REPOSITORIES="termux-app"
@@ -528,7 +600,7 @@ jobs:
               sleep 5s
               continue
             fi
-            REQUIRED_CONTEXT_LINES="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            REQUIRED_CONTEXT_LINES="$(GH_TOKEN="$GH_APP_TOKEN" "$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
             if [ "$REQUEST_EXIT_CODE" -ne 0 ] || [ -z "$REQUIRED_CONTEXT_LINES" ]; then
               if printf '%s\n' "$ALREADY_REQUIRED_CONTEXTS" | grep -Fxq 'ci'; then
                 echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO, and it already requires the ci status check, so it is not reconfigured; continuing with the remaining repositories"
@@ -591,10 +663,12 @@ jobs:
           report_fleet_loop_outcome "branch protection" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
       - name: Create or update Copilot code review ruleset for all repositories
         if: ${{ !cancelled() }}
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring)] | @tsv')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring)] | @tsv')
           RULESET_NAME="copilot-code-review"
           RULESET_PAYLOAD='{
             "name": "copilot-code-review",
@@ -617,7 +691,7 @@ jobs:
                 ;;
             esac
             echo "Processing Copilot code review ruleset for $REPO"
-            EXISTING_RULESETS="$(gh_admin_api GET "https://api.github.com/repos/$ORG_NAME/$REPO/rulesets" "" "200")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            EXISTING_RULESETS="$(gh_admin_api GET "https://api.github.com/repos/$ORG_NAME/$REPO/rulesets" "" "200" "$GH_APP_TOKEN")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
             if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
               if is_permanent_plan_gate_refusal "$REQUEST_EXIT_CODE" "$IS_PRIVATE" "$IS_FORK"; then
                 echo "EXPECTED SKIP: $REPO is a private fork, so this feature is gated by the plan of its fork network and the API refuses it permanently"
@@ -655,10 +729,12 @@ jobs:
           report_fleet_loop_outcome "the Copilot code review ruleset" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
       - name: Disable Dependabot security updates and close its pull requests for all repositories
         if: ${{ !cancelled() }}
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           ADMIN_API_FORBIDDEN_REPOSITORIES="aburakayaz-apollo aburakayaz-artemis aburakayaz-artemis-data"
           FAILED_REPOS=""
           CONSIDERED_COUNT=0
@@ -680,10 +756,10 @@ jobs:
               sleep 5s
               continue
             fi
-            DEPENDABOT_PULL_REQUEST_NUMBERS=$(gh api "repos/$ORG_NAME/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "dependabot[bot]") | .number') || { echo "WARNING: failed to list Dependabot pull requests for $REPO; continuing with the remaining repositories"; FAILED_REPOS="$FAILED_REPOS $REPO"; sleep 5s; continue; }
+            DEPENDABOT_PULL_REQUEST_NUMBERS=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "dependabot[bot]") | .number') || { echo "WARNING: failed to list Dependabot pull requests for $REPO; continuing with the remaining repositories"; FAILED_REPOS="$FAILED_REPOS $REPO"; sleep 5s; continue; }
             REPOSITORY_PULL_REQUEST_CLOSE_FAILED="false"
             for PR_NUMBER in $DEPENDABOT_PULL_REQUEST_NUMBERS; do
-              gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" '{"state":"closed"}' "200" > /dev/null && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+              gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" '{"state":"closed"}' "200" "$GH_APP_TOKEN" > /dev/null && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
               if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
                 REPOSITORY_PULL_REQUEST_CLOSE_FAILED="true"
               fi
@@ -701,20 +777,22 @@ jobs:
           report_fleet_loop_outcome "Dependabot security update disablement" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
       - name: Close Renovate pull requests for all repositories
         if: ${{ !cancelled() }}
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
+          REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
           FAILED_REPOS=""
           CONSIDERED_COUNT=0
           CONFIGURED_COUNT=0
           for REPO in $REPO_LIST; do
             [ -z "$REPO" ] && continue
             CONSIDERED_COUNT=$((CONSIDERED_COUNT + 1))
-            RENOVATE_PULL_REQUEST_NUMBERS=$(gh api "repos/$ORG_NAME/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "renovate[bot]") | .number') || { echo "WARNING: failed to list Renovate pull requests for $REPO; continuing with the remaining repositories"; FAILED_REPOS="$FAILED_REPOS $REPO"; sleep 5s; continue; }
+            RENOVATE_PULL_REQUEST_NUMBERS=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "renovate[bot]") | .number') || { echo "WARNING: failed to list Renovate pull requests for $REPO; continuing with the remaining repositories"; FAILED_REPOS="$FAILED_REPOS $REPO"; sleep 5s; continue; }
             REPOSITORY_PULL_REQUEST_CLOSE_FAILED="false"
             for PR_NUMBER in $RENOVATE_PULL_REQUEST_NUMBERS; do
-              gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" '{"state":"closed"}' "200" > /dev/null && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+              gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" '{"state":"closed"}' "200" "$GH_APP_TOKEN" > /dev/null && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
               if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
                 REPOSITORY_PULL_REQUEST_CLOSE_FAILED="true"
               fi
