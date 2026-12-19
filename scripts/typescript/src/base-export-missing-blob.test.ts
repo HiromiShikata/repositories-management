@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -133,6 +134,16 @@ describe('base export with a missing promisor blob', () => {
           stdio: 'ignore',
         }),
       ).toThrow();
+      const oldArchiveResult = spawnSync(
+        'git',
+        ['-C', workspace, 'archive', baseSha, 'scripts'],
+        { stdio: 'ignore' },
+      );
+      if (oldArchiveResult.status === 0) {
+        throw new Error(
+          'the old git archive approach must fail when the promisor is unreachable',
+        );
+      }
       const exportResult = runExport(workspace, runnerTemp, outputPath, 'success');
       expect(exportResult.status).toBe(0);
       expect(
@@ -207,6 +218,44 @@ describe('base export with a missing promisor blob', () => {
       expect(`${check.stdout}${check.stderr}`).toContain('::notice::');
       expect(existsSync(markerPath)).toBe(false);
     } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('fails closed when a successful checkout directory is missing', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'base-export-missing-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'base-export-missing-runner-'));
+    const outputPath = path.join(runnerTemp, 'output');
+    try {
+      writeFileSync(outputPath, '');
+      const result = runExport(workspace, runnerTemp, outputPath, 'success');
+      expect(result.status).not.toBe(0);
+      expect(existsSync(path.join(runnerTemp, 'run-base-check.sh'))).toBe(false);
+      expect(readFileSync(outputPath, 'utf8')).toBe('');
+      expect(`${result.stdout}${result.stderr}`).not.toContain('root=');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('fails closed when copying the base checkout fails', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'base-export-copy-failure-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'base-export-copy-failure-runner-'));
+    const outputPath = path.join(runnerTemp, 'output');
+    try {
+      writeFileSync(outputPath, '');
+      mkdirSync(path.join(workspace, 'base-checkout'), { recursive: true });
+      writeFileSync(path.join(workspace, 'base-checkout/scripts'), 'unreadable\n');
+      chmodSync(path.join(workspace, 'base-checkout/scripts'), 0o000);
+      const result = runExport(workspace, runnerTemp, outputPath, 'success');
+      expect(result.status).not.toBe(0);
+      expect(existsSync(path.join(runnerTemp, 'run-base-check.sh'))).toBe(false);
+      expect(readFileSync(outputPath, 'utf8')).toBe('');
+      expect(`${result.stdout}${result.stderr}`).not.toContain('root=');
+    } finally {
+      chmodSync(path.join(workspace, 'base-checkout/scripts'), 0o600);
       rmSync(workspace, { recursive: true, force: true });
       rmSync(runnerTemp, { recursive: true, force: true });
     }
