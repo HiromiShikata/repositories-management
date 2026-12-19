@@ -253,7 +253,7 @@ jobs:
           rm -rf "$root"
           mkdir -p "$root"
           present=()
-          for path in scripts .github/workflows/configs .gitleaks.toml; do
+          for path in scripts .github/workflows/configs .gitleaks.toml .gitleaksignore; do
             listing=$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only "$BASE_SHA" -- "$path")
             if [ -n "$listing" ]; then
               present+=("$path")
@@ -375,6 +375,11 @@ jobs:
           if [ -f "$ROOT/scripts/pull-request-gitleaks.sh" ]; then
             if [ ! -f "$ROOT/.gitleaks.toml" ]; then echo "base .gitleaks.toml is missing" >&2; exit 1; fi
             cp "$ROOT/.gitleaks.toml" "$GITHUB_WORKSPACE/.gitleaks.toml" || exit 1
+            if [ -f "$ROOT/.gitleaksignore" ]; then
+              cp "$ROOT/.gitleaksignore" "$GITHUB_WORKSPACE/.gitleaksignore" || exit 1
+            else
+              rm -f "$GITHUB_WORKSPACE/.gitleaksignore"
+            fi
           fi
           "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-gitleaks.sh
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'

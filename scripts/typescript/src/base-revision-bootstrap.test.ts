@@ -24,6 +24,10 @@ const workflowPath = path.join(
   __dirname,
   '../../../.github/workflows/umino-project.yml',
 );
+const titleRecheckWorkflowPath = path.join(
+  __dirname,
+  '../../../.github/workflows/pull-request-title-recheck.yml',
+);
 
 const workflowValue: unknown = yaml.load(readFileSync(workflowPath, 'utf8'));
 if (!isRecord(workflowValue) || !isRecord(workflowValue.jobs)) {
@@ -52,6 +56,32 @@ const runForStep = (id: string): string => {
 };
 
 const gitleaksRun = runForStep('gitleaks-run');
+const titleRecheckWorkflowValue: unknown = yaml.load(
+  readFileSync(titleRecheckWorkflowPath, 'utf8'),
+);
+if (
+  !isRecord(titleRecheckWorkflowValue) ||
+  !isRecord(titleRecheckWorkflowValue.jobs)
+) {
+  throw new Error('The title recheck workflow has no jobs mapping.');
+}
+const titleRecheckSteps = Object.values(titleRecheckWorkflowValue.jobs).flatMap(
+  (job) => {
+    if (!isRecord(job) || !Array.isArray(job.steps)) {
+      throw new Error('The title recheck workflow job has no steps array.');
+    }
+    return job.steps.filter(
+      (step): step is WorkflowStep => isRecord(step),
+    );
+  },
+);
+const titleRecheckStep = titleRecheckSteps.find(
+  (step) => step.run !== undefined,
+);
+if (titleRecheckStep?.run === undefined) {
+  throw new Error('The title recheck workflow has no run script.');
+}
+const titleRecheckRun = titleRecheckStep.run;
 const gateRun = steps.find(
   (step) => step.run?.includes('scripts/pull-request-check-gate.sh'),
 )?.run;
@@ -67,6 +97,7 @@ const git = (directory: string, ...arguments_: string[]): string =>
 const createRepository = (
   scriptContent: string | undefined,
   pullRequestScriptContent: string,
+  baseIgnoreContent?: string,
 ): {
   directory: string;
   baseSha: string;
@@ -87,6 +118,9 @@ const createRepository = (
     const scriptPath = path.join(directory, 'scripts/pull-request-check-gate.sh');
     mkdirSync(path.dirname(scriptPath), { recursive: true });
     writeFileSync(scriptPath, scriptContent);
+  }
+  if (baseIgnoreContent !== undefined) {
+    writeFileSync(path.join(directory, '.gitleaksignore'), baseIgnoreContent);
   }
   git(directory, 'add', '.');
   git(directory, 'commit', '--quiet', '-m', 'base');
@@ -199,6 +233,27 @@ describe('base revision bootstrap', () => {
     }
   });
 
+  test('exports the optional base gitleaks ignore', () => {
+    const fixture = createRepository(
+      undefined,
+      '#!/usr/bin/env bash\nexit 0\n',
+      'base ignore\n',
+    );
+    try {
+      const exportResult = runExport(fixture, fixture.baseSha);
+      expect(exportResult.status).toBe(0);
+      expect(
+        readFileSync(
+          path.join(rootFromOutput(fixture.outputPath), '.gitleaksignore'),
+          'utf8',
+        ),
+      ).toBe('base ignore\n');
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+      rmSync(fixture.runnerTemp, { recursive: true, force: true });
+    }
+  });
+
   test('fails closed when the base export fails', () => {
     const fixture = createRepository(
       '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
@@ -251,6 +306,7 @@ describe('base revision bootstrap', () => {
         path.join(runnerTemp, 'run-base-check.sh'),
         '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
       );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
       const result = spawnSync('bash', ['-c', gitleaksRun], {
         cwd: workspace,
         encoding: 'utf8',
@@ -264,6 +320,66 @@ describe('base revision bootstrap', () => {
       });
       expect(result.status).not.toBe(0);
       expect(existsSync(markerPath)).toBe(false);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    {
+      name: 'removes a PR-provided ignore when the base has none',
+      baseIgnore: undefined,
+      workspaceIgnore: 'pr ignore\n',
+      expectedIgnore: undefined,
+    },
+    {
+      name: 'copies the base ignore over the PR-provided ignore',
+      baseIgnore: 'base ignore\n',
+      workspaceIgnore: 'pr ignore\n',
+      expectedIgnore: 'base ignore\n',
+    },
+  ])('$name', ({ baseIgnore, workspaceIgnore, expectedIgnore }) => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gitleaks-ignore-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gitleaks-ignore-runner-'));
+    const root = path.join(workspace, 'base');
+    const markerPath = path.join(workspace, 'marker');
+    try {
+      mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'scripts/pull-request-gitleaks.sh'),
+        `#!/usr/bin/env bash\ntouch "${markerPath}"\n`,
+      );
+      writeFileSync(path.join(root, '.gitleaks.toml'), 'base config\n');
+      if (baseIgnore !== undefined) {
+        writeFileSync(path.join(root, '.gitleaksignore'), baseIgnore);
+      }
+      writeFileSync(path.join(workspace, '.gitleaksignore'), workspaceIgnore);
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
+      );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
+      const result = spawnSync('bash', ['-c', gitleaksRun], {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_WORKSPACE: workspace,
+          MARKER_PATH: markerPath,
+          ROOT: root,
+          RUNNER_TEMP: runnerTemp,
+        },
+      });
+      expect(result.status).toBe(0);
+      expect(existsSync(markerPath)).toBe(true);
+      if (expectedIgnore === undefined) {
+        expect(existsSync(path.join(workspace, '.gitleaksignore'))).toBe(false);
+      } else {
+        expect(
+          readFileSync(path.join(workspace, '.gitleaksignore'), 'utf8'),
+        ).toBe(expectedIgnore);
+      }
     } finally {
       rmSync(workspace, { recursive: true, force: true });
       rmSync(runnerTemp, { recursive: true, force: true });
@@ -301,6 +417,47 @@ describe('base revision bootstrap', () => {
     } finally {
       rmSync(workspace, { recursive: true, force: true });
       rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    { name: 'skips an absent base script', scriptContent: undefined },
+    {
+      name: 'runs the base script when present',
+      scriptContent: '#!/usr/bin/env bash\ntouch "$MARKER_PATH"\n',
+    },
+  ])('$name', ({ scriptContent }) => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'title-recheck-workspace-'));
+    const baseRevision = path.join(workspace, 'base-revision');
+    const markerPath = path.join(workspace, 'marker');
+    try {
+      mkdirSync(path.join(baseRevision, 'scripts'), { recursive: true });
+      if (scriptContent !== undefined) {
+        writeFileSync(
+          path.join(baseRevision, 'scripts/pull-request-title-recheck.sh'),
+          scriptContent,
+        );
+      }
+      const result = spawnSync('bash', ['-c', titleRecheckRun], {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_WORKSPACE: workspace,
+          MARKER_PATH: markerPath,
+        },
+      });
+      expect(result.status).toBe(0);
+      if (scriptContent === undefined) {
+        expect(`${result.stdout}${result.stderr}`).toContain(
+          '::notice::pull-request-title-recheck.sh is absent on the base branch; skipping',
+        );
+        expect(existsSync(markerPath)).toBe(false);
+      } else {
+        expect(existsSync(markerPath)).toBe(true);
+      }
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
     }
   });
 });

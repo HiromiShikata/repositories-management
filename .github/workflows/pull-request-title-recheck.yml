@@ -34,4 +34,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash "$GITHUB_WORKSPACE/base-revision/scripts/pull-request-title-recheck.sh"
+        run: |
+          script="$GITHUB_WORKSPACE/base-revision/scripts/pull-request-title-recheck.sh"
+          if [ -f "$script" ]; then
+            bash "$script"
+          else
+            echo "::notice::pull-request-title-recheck.sh is absent on the base branch; skipping"
+          fi
