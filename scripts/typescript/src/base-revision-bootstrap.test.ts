@@ -414,6 +414,10 @@ describe('base revision bootstrap', () => {
     const bootstrapRoot = path.join(workspace, 'bootstrap-base');
     try {
       mkdirSync(path.join(partialRoot, 'scripts'), { recursive: true });
+      writeFileSync(
+        path.join(partialRoot, 'scripts/check-dont-merge-marker.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
       mkdirSync(bootstrapRoot, { recursive: true });
       writeFileSync(
         path.join(runnerTemp, 'run-base-check.sh'),
@@ -427,6 +431,9 @@ describe('base revision bootstrap', () => {
         workspace,
       );
       expect(partialResult.status).not.toBe(0);
+      expect(`${partialResult.stdout}${partialResult.stderr}`).toContain(
+        'base has check scripts but no pull-request-check-gate.sh',
+      );
 
       const bootstrapResult = runWorkflowScript(
         gateRun,
@@ -435,6 +442,82 @@ describe('base revision bootstrap', () => {
         workspace,
       );
       expect(bootstrapResult.status).toBe(0);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('skips a bootstrap base with only unrelated scripts', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gate-unrelated-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gate-unrelated-runner-'));
+    const root = path.join(workspace, 'base');
+    try {
+      mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'scripts/unrelated-example.sh'),
+        '#!/usr/bin/env bash\n',
+      );
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
+      const result = runWorkflowScript(gateRun, root, runnerTemp, workspace);
+      expect(result.status).toBe(0);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    'scripts/check-dont-merge-marker.sh',
+    'scripts/check-pull-request-linked-issues-runner.sh',
+    'scripts/pull-request-commit-lint.sh',
+    'scripts/pull-request-gitleaks.sh',
+    'scripts/pull-request-title-check.sh',
+    'scripts/reject-bare-issue-number-references.sh',
+  ])('fails when the base has only managed script %s', (scriptPath) => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gate-managed-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gate-managed-runner-'));
+    const root = path.join(workspace, 'base');
+    try {
+      mkdirSync(path.dirname(path.join(root, scriptPath)), { recursive: true });
+      writeFileSync(path.join(root, scriptPath), '#!/usr/bin/env bash\nexit 0\n');
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
+      const result = runWorkflowScript(gateRun, root, runnerTemp, workspace);
+      expect(result.status).not.toBe(0);
+      expect(`${result.stdout}${result.stderr}`).toContain(
+        'base has check scripts but no pull-request-check-gate.sh',
+      );
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  });
+
+  test('runs the gate when the base gate script is present', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'gate-present-workspace-'));
+    const runnerTemp = mkdtempSync(path.join(tmpdir(), 'gate-present-runner-'));
+    const root = path.join(workspace, 'base');
+    try {
+      mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'scripts/pull-request-check-gate.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
+      writeFileSync(
+        path.join(runnerTemp, 'run-base-check.sh'),
+        '#!/usr/bin/env bash\nexit 0\n',
+      );
+      chmodSync(path.join(runnerTemp, 'run-base-check.sh'), 0o755);
+      const result = runWorkflowScript(gateRun, root, runnerTemp, workspace);
+      expect(result.status).toBe(0);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
       rmSync(runnerTemp, { recursive: true, force: true });
