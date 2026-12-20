@@ -672,8 +672,8 @@ case "$endpoint" in
     jq -r "$expression" "$GH_RUNS_FILE"
     ;;
   */actions/runs/*/jobs?per_page=100)
-    run_id="${endpoint##*/actions/runs/}"
-    run_id="${run_id%%/*}"
+    run_id="\${endpoint##*/actions/runs/}"
+    run_id="\${run_id%%/*}"
     jq -r "$expression" "$GH_RUNS_DIR/jobs-$run_id.json"
     ;;
   *)
