@@ -46,9 +46,9 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
   exit 1
 fi
 
-scheduled_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | "\(.id)\t\(.run_started_at)\t\(.head_sha)"')"
+scheduled_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | "\(.id)\t\(.created_at)\t\(.head_sha)"')"
 since_run=""
-while IFS=$'\t' read -r run_id run_started_at run_head_sha; do
+while IFS=$'\t' read -r run_id run_created_at run_head_sha; do
   [ -n "$run_id" ] || continue
 
   job_results="$(gh api --paginate "repos/$repository/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | "\(.name)\t\(.conclusion)"')"
@@ -78,7 +78,7 @@ while IFS=$'\t' read -r run_id run_started_at run_head_sha; do
   *) continue ;;
   esac
   [ "$distribution_gate_conclusion" = "success" ] || continue
-  since_run="$run_head_sha $run_started_at"
+  since_run="$run_head_sha $run_created_at"
   break
 done <<<"$scheduled_runs"
 if [ -z "$since_run" ]; then
