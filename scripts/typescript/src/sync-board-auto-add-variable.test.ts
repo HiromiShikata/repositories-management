@@ -128,7 +128,6 @@ type RunResult = {
   variablesAfter: Record<string, string>;
 };
 
-// One line per gh invocation: the call category and the GH_TOKEN it ran with.
 type TokenRecord = {
   category: string;
   token: string;
