@@ -535,11 +535,28 @@ fi
 
 type DistributionJob = { name: string; conclusion: string };
 
+type DistributionRun = {
+  id: number;
+  created_at: string;
+  run_started_at: string;
+  head_sha: string;
+  conclusion: string;
+  status: string;
+};
+
+type DistributionScenario = {
+  name: string;
+  runs: DistributionRun[];
+  jobsByRun: Record<string, DistributionJob[]>;
+  repositoryCreatedAt: string;
+  expectedMessage: string;
+};
+
 const createDistributionJobs = (
   jobs: DistributionJob[],
 ): DistributionJob[] => jobs;
 
-test.each([
+const distributionScenarios: DistributionScenario[] = [
   {
     name: 'the newest run is the baseline when its distribution jobs succeed despite a failed run conclusion',
     runs: [
@@ -607,7 +624,9 @@ test.each([
     expectedMessage:
       'repository new-repository was created after 2026-12-18T12:00:00Z.',
   },
-])('$name', (scenario) => {
+];
+
+test.each(distributionScenarios)('$name', (scenario) => {
   const root = mkdtempSync(path.join(tmpdir(), 'distribution-gate-runs-'));
   try {
     const repository = path.join(root, 'repository');
