@@ -211,7 +211,9 @@ describe('ci-failure-default-branch-upsert-issue.sh', () => {
     const commentCall = commentResult.ghCallLog.find((call) =>
       call.startsWith('issue comment'),
     );
-    expect(commentCall).toContain(`[View failed checks](${CHECK_RESULTS_URL})`);
+    expect(commentCall).toContain(
+      `[View failed checks](${CHECK_RESULTS_URL})`,
+    );
   });
 
   test('comments on the matching open issue listed beyond the first 30 results instead of creating a new one', () => {
