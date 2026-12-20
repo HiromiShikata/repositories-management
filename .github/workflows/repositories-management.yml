@@ -223,6 +223,7 @@ jobs:
       - name: Approve dependency update pull requests
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -232,7 +233,7 @@ jobs:
             for PR_URL in $PR_URLS; do
               PR_NUMBER="${PR_URL##*/}"
               HEAD_SHA=$(gh api "repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" --jq '.head.sha') || { echo "Warning: Failed to read $PR_URL"; continue; }
-              CHECK_STATE=$(GH_TOKEN="$GH_OWNER_TOKEN" "$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
+              CHECK_STATE=$(GH_TOKEN="$GH_APP_TOKEN" "$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
               if [ "$CHECK_STATE" = "nochecks" ] || [ "$CHECK_STATE" = "failing" ]; then
                 echo "Skipping $PR_URL because its check state is $CHECK_STATE"
                 continue
@@ -286,7 +287,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
       HS_BOT_GH_AP_APP_ID: ${{ secrets.HS_BOT_GH_AP_APP_ID }}
       HS_BOT_GH_AP_CLIENT_ID: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
       HS_BOT_GH_AP_PRIVATE_KEY: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
@@ -309,6 +309,7 @@ jobs:
       - name: Upsert hs-bot-gh-ap App credentials to all non-archived repos
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
           REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
@@ -317,19 +318,17 @@ jobs:
             GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_APP_ID --body "$HS_BOT_GH_AP_APP_ID" -R "$ORG_NAME/$REPO"
             GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_CLIENT_ID --body "$HS_BOT_GH_AP_CLIENT_ID" -R "$ORG_NAME/$REPO"
             GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_PRIVATE_KEY --body "$HS_BOT_GH_AP_PRIVATE_KEY" -R "$ORG_NAME/$REPO"
-            gh secret set HS_BOT_GH_AP_APP_ID --app dependabot --body "$HS_BOT_GH_AP_APP_ID" -R "$ORG_NAME/$REPO"
-            gh secret set HS_BOT_GH_AP_CLIENT_ID --app dependabot --body "$HS_BOT_GH_AP_CLIENT_ID" -R "$ORG_NAME/$REPO"
-            gh secret set HS_BOT_GH_AP_PRIVATE_KEY --app dependabot --body "$HS_BOT_GH_AP_PRIVATE_KEY" -R "$ORG_NAME/$REPO"
-            printf '%s' "$GH_TOKEN" | GH_TOKEN="$GH_APP_TOKEN" gh secret set GH_TOKEN -R "$ORG_NAME/$REPO"
-            gh secret set GH_TOKEN --app dependabot --body "$GH_TOKEN" -R "$ORG_NAME/$REPO"
+            GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_APP_ID --app dependabot --body "$HS_BOT_GH_AP_APP_ID" -R "$ORG_NAME/$REPO"
+            GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_CLIENT_ID --app dependabot --body "$HS_BOT_GH_AP_CLIENT_ID" -R "$ORG_NAME/$REPO"
+            GH_TOKEN="$GH_APP_TOKEN" gh secret set HS_BOT_GH_AP_PRIVATE_KEY --app dependabot --body "$HS_BOT_GH_AP_PRIVATE_KEY" -R "$ORG_NAME/$REPO"
+            printf '%s' "$GH_OWNER_TOKEN" | GH_TOKEN="$GH_APP_TOKEN" gh secret set GH_TOKEN -R "$ORG_NAME/$REPO"
+            GH_TOKEN="$GH_APP_TOKEN" gh secret set GH_TOKEN --app dependabot --body "$GH_OWNER_TOKEN" -R "$ORG_NAME/$REPO"
           done
 
   repository-config:
     needs: [distribution-gate, update-repos]
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -355,7 +354,7 @@ jobs:
           GH_ADMIN_API_FORBIDDEN_EXIT_CODE=3
           gh_admin_api() {
             local method="$1" url="$2" data="$3" ok_codes="$4"
-            local auth_token="${5:-$GH_TOKEN}"
+            local auth_token="${5:-$GH_APP_TOKEN}"
             local hdr body status remaining reset retry now wait_seconds
             while true; do
               hdr="$(mktemp)"
@@ -514,6 +513,7 @@ jobs:
       - name: Update repository settings for all repositories
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -546,6 +546,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -640,7 +642,7 @@ jobs:
               if printf '%s\n' "$REQUIRED_CONTEXT_LINES" | grep -Fxq 'ci'; then
                 REQUIRED_CONTEXTS_JSON="$(printf '%s\n' "$REQUIRED_CONTEXT_LINES" | jq -Rs -c 'rtrimstr("\n") | split("\n")')"
                 REQUIRED_STATUS_CHECKS_PAYLOAD="$(jq -cn --argjson contexts "$REQUIRED_CONTEXTS_JSON" '{strict: false, contexts: $contexts}')"
-                gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/branches/$DEFAULT_BRANCH/protection/required_status_checks" "$REQUIRED_STATUS_CHECKS_PAYLOAD" "200" > /dev/null && PATCH_EXIT_CODE=0 || PATCH_EXIT_CODE=$?
+                gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/branches/$DEFAULT_BRANCH/protection/required_status_checks" "$REQUIRED_STATUS_CHECKS_PAYLOAD" "200" "$GH_OWNER_TOKEN" > /dev/null && PATCH_EXIT_CODE=0 || PATCH_EXIT_CODE=$?
                 if [ "$PATCH_EXIT_CODE" -eq 0 ]; then
                   echo "WARNING: the full branch protection update failed for $REPO, so only its required status checks were updated to: $REQUIRED_CONTEXTS"
                   CONFIGURED_COUNT=$((CONFIGURED_COUNT + 1))
@@ -663,6 +665,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -729,6 +732,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -777,6 +781,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
@@ -809,6 +814,8 @@ jobs:
       - name: Sync BOARD_AUTO_ADD repository variable for all repositories
         if: ${{ !cancelled() }}
         env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          VARIABLE_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO_LIST_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           bash scripts/sync-board-auto-add-variable.sh
