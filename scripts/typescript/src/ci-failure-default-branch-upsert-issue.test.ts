@@ -34,8 +34,22 @@ emit() {
 case "$INVOCATION" in
   issue\\ list*)
     if [ -n "\${STUB_EXISTING_ISSUE_NUMBER:-}" ]; then
-      TITLE_JSON=$(jq -n --arg title "$ISSUE_TITLE" '$title')
-      emit "[{\\"number\\":$STUB_EXISTING_ISSUE_NUMBER,\\"title\\":$TITLE_JSON}]"
+      POSITION="\${STUB_EXISTING_ISSUE_POSITION:-1}"
+      LIMIT=30
+      previous_argument=""
+      for argument in "$@"; do
+        if [ "$previous_argument" = "--limit" ]; then
+          LIMIT="$argument"
+        fi
+        previous_argument="$argument"
+      done
+      LISTING=$(jq -n -c \
+        --arg title "$ISSUE_TITLE" \
+        --argjson number "$STUB_EXISTING_ISSUE_NUMBER" \
+        --argjson position "$POSITION" \
+        --argjson limit "$LIMIT" \
+        '[range(1; $position)] | map({number: (. + 1000), title: ("unrelated issue " + tostring)}) + [{number: $number, title: $title}] | .[:$limit]')
+      emit "$LISTING"
     else
       emit "[]"
     fi
@@ -61,6 +75,7 @@ type UpsertEnv = {
 const runUpsertScript = (
   env: UpsertEnv,
   existingOpenIssueNumber?: number,
+  existingOpenIssuePosition?: number,
 ): {
   exitCode: number | null;
   ghCallLog: string[];
@@ -89,6 +104,12 @@ const runUpsertScript = (
     };
     if (existingOpenIssueNumber !== undefined) {
       scriptEnv['STUB_EXISTING_ISSUE_NUMBER'] = String(existingOpenIssueNumber);
+    }
+
+    if (existingOpenIssuePosition !== undefined) {
+      scriptEnv['STUB_EXISTING_ISSUE_POSITION'] = String(
+        existingOpenIssuePosition,
+      );
     }
 
     const outcome = spawnSync('bash', [scriptPath], {
@@ -190,8 +211,28 @@ describe('ci-failure-default-branch-upsert-issue.sh', () => {
     const commentCall = commentResult.ghCallLog.find((call) =>
       call.startsWith('issue comment'),
     );
-    expect(commentCall).toContain(
-      `[View failed checks](${CHECK_RESULTS_URL})`,
+    expect(commentCall).toContain(`[View failed checks](${CHECK_RESULTS_URL})`);
+  });
+
+  test('comments on the matching open issue listed beyond the first 30 results instead of creating a new one', () => {
+    const result = runUpsertScript(
+      { REPOSITORY, ISSUE_TITLE, CHECK_RESULTS_URL },
+      42,
+      31,
     );
+
+    expect(result.stderr).not.toContain('unexpected gh invocation');
+    expect(result.exitCode).toBe(0);
+
+    const commentCall = result.ghCallLog.find((call) =>
+      call.startsWith('issue comment'),
+    );
+    expect(commentCall).toBeDefined();
+    expect(commentCall).toContain('42');
+
+    const createCall = result.ghCallLog.find((call) =>
+      call.startsWith('issue create'),
+    );
+    expect(createCall).toBeUndefined();
   });
 });
