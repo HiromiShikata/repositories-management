@@ -631,7 +631,9 @@ test.each([
     for (const [runId, jobs] of Object.entries(scenario.jobsByRun)) {
       writeFileSync(
         path.join(root, `jobs-${runId}.json`),
-        JSON.stringify({ jobs }),
+        JSON.stringify({
+          jobs: jobs as Array<{ name: string; conclusion: string }>,
+        }),
       );
     }
     const repositoriesFile = path.join(root, 'repositories.json');
@@ -668,7 +670,7 @@ for argument in "$@"; do
   esac
 done
 case "$endpoint" in
-  */actions/workflows/*/runs?event=schedule\&per_page=100)
+  */actions/workflows/*/runs?event=schedule&per_page=100)
     jq -r "$expression" "$GH_RUNS_FILE"
     ;;
   */actions/runs/*/jobs?per_page=100)
