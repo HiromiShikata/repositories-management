@@ -440,6 +440,80 @@ test.each(scenarios)('$name', (scenario) => {
           ? '0123456789abcdef0123456789abcdef01234567'
           : shas[scenario.since];
     const argumentsFile = path.join(root, 'gh-args');
+    const sinceTime = new Date(
+      Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
+    ).toISOString();
+    const runsFile = path.join(root, 'runs.json');
+    const jobsDirectory = path.join(root, 'jobs');
+    mkdirSync(jobsDirectory);
+    const qualifyingRunId = 1;
+    const qualifyingRun =
+      scenario.since === 'none'
+        ? []
+        : [
+            {
+              id: qualifyingRunId,
+              created_at: sinceTime,
+              run_started_at: sinceTime,
+              head_sha: sinceSha,
+              conclusion: 'failure',
+              status: 'completed',
+            },
+          ];
+    const extraRuns = Array.from(
+      { length: scenario.extraSuccessfulRunLines ?? 0 },
+      (_, index) => ({
+        id: index + 2,
+        created_at: new Date(
+          Date.now() - (48 + index) * hourMilliseconds,
+        ).toISOString(),
+        run_started_at: new Date(
+          Date.now() - (48 + index) * hourMilliseconds,
+        ).toISOString(),
+        head_sha: sinceSha,
+        conclusion: 'success',
+        status: 'completed',
+      }),
+    );
+    const paginationRuns = scenario.sinceRunNeedsPagination
+      ? Array.from({ length: 100 }, (_, index) => ({
+          id: index + 2,
+          created_at: new Date(
+            Date.now() - (2 + index / 100) * hourMilliseconds,
+          ).toISOString(),
+          run_started_at: new Date(
+            Date.now() - (2 + index / 100) * hourMilliseconds,
+          ).toISOString(),
+          head_sha: sinceSha,
+          conclusion: 'success',
+          status: 'completed',
+        }))
+      : [];
+    const runs = scenario.sinceRunNeedsPagination
+      ? [...paginationRuns, ...qualifyingRun]
+      : [...qualifyingRun, ...extraRuns];
+    writeFileSync(runsFile, JSON.stringify({ workflow_runs: runs }));
+    if (scenario.since !== 'none') {
+      writeFileSync(
+        path.join(jobsDirectory, `jobs-${qualifyingRunId}.json`),
+        JSON.stringify({
+          jobs: [
+            { name: 'distribution-gate', conclusion: 'success' },
+            { name: 'update-repos', conclusion: 'success' },
+            { name: 'label-sync', conclusion: 'success' },
+            { name: 'secrets-sync', conclusion: 'success' },
+          ],
+        }),
+      );
+    }
+    for (const run of [...paginationRuns, ...extraRuns]) {
+      writeFileSync(
+        path.join(jobsDirectory, `jobs-${run.id}.json`),
+        JSON.stringify({
+          jobs: [{ name: 'distribution-gate', conclusion: 'failure' }],
+        }),
+      );
+    }
     const stub = path.join(stubDirectory, 'gh');
     writeFileSync(
       stub,
@@ -457,12 +531,32 @@ if [ "$GH_EXIT_CODE" != "0" ]; then
   echo "gh failed" >&2
   exit "$GH_EXIT_CODE"
 fi
-if [ -n "$GH_SINCE_SHA" ] && { [ "\${GH_SINCE_NEEDS_PAGINATION:-0}" != 1 ] || [[ " $* " == *" --paginate "* ]]; }; then
-  printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
-  for ((line = 0; line < GH_EXTRA_RUN_LINES; line += 1)); do
-    printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
-  done
-fi
+expression="."
+endpoint=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "--jq" ]; then expression="$argument"; fi
+  previous="$argument"
+done
+for argument in "$@"; do
+  case "$argument" in
+    repos/*) endpoint="$argument"; break ;;
+  esac
+done
+case "$endpoint" in
+  */actions/workflows/*/runs?event=schedule\\&per_page=100)
+    jq -r "$expression" "$GH_RUNS_FILE"
+    ;;
+  */actions/runs/*/jobs?per_page=100)
+    run_id="\${endpoint##*/actions/runs/}"
+    run_id="\${run_id%%/*}"
+    jq -r "$expression" "$GH_RUNS_DIR/jobs-$run_id.json"
+    ;;
+  *)
+    printf 'Unexpected gh api endpoint: %s\\n' "$endpoint" >&2
+    exit 1
+    ;;
+esac
 `,
       { mode: 0o755 },
     );
@@ -476,12 +570,8 @@ fi
         PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
         GH_ARGS_FILE: argumentsFile,
         GH_EXIT_CODE: String(scenario.ghExitCode ?? 0),
-        GH_SINCE_SHA: sinceSha,
-        GH_SINCE_NEEDS_PAGINATION: scenario.sinceRunNeedsPagination ? '1' : '0',
-        GH_EXTRA_RUN_LINES: String(scenario.extraSuccessfulRunLines ?? 0),
-        GH_SINCE_TIME: new Date(
-          Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
-        ).toISOString(),
+        GH_RUNS_FILE: runsFile,
+        GH_RUNS_DIR: jobsDirectory,
         GH_REPO_LIST_EXIT_CODE: String(scenario.repositoryListExitCode ?? 0),
         GH_REPO_LIST_JSON: JSON.stringify(
           (scenario.repositories ?? []).map((repo) => ({
@@ -695,7 +785,7 @@ for argument in "$@"; do
   esac
 done
 case "$endpoint" in
-  */actions/workflows/*/runs?event=schedule&per_page=100)
+  */actions/workflows/*/runs?event=schedule\\&per_page=100)
     jq -r "$expression" "$GH_RUNS_FILE"
     ;;
   */actions/runs/*/jobs?per_page=100)
