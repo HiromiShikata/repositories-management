@@ -3170,7 +3170,7 @@ describe('repository-config required status checks fallback when the protection 
         payload: requestPayload(patch),
       }).toEqual({
         case: fallbackCase.description,
-        authorization: `token ${patCredential}`,
+        authorization: `token ${appTokenCredential}`,
         payload: requiredStatusChecksFallbackPayload(
           fallbackCase.expectedContexts,
         ),
