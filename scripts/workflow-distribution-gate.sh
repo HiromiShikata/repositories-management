@@ -46,8 +46,41 @@ if [ "${#synced_patterns[@]}" -eq 0 ]; then
   exit 1
 fi
 
-successful_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | "\(.head_sha) \(.created_at)"')"
-since_run="${successful_runs%%$'\n'*}"
+scheduled_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | "\(.id)\t\(.run_started_at)\t\(.head_sha)"')"
+since_run=""
+while IFS=$'\t' read -r run_id run_started_at run_head_sha; do
+  [ -n "$run_id" ] || continue
+
+  job_results="$(gh api --paginate "repos/$repository/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | "\(.name)\t\(.conclusion)"')"
+  distribution_gate_conclusion=""
+  update_repos_conclusion=""
+  label_sync_conclusion=""
+  secrets_sync_conclusion=""
+  while IFS=$'\t' read -r job_name job_conclusion; do
+    case "$job_name" in
+    distribution-gate) distribution_gate_conclusion="$job_conclusion" ;;
+    update-repos) update_repos_conclusion="$job_conclusion" ;;
+    label-sync) label_sync_conclusion="$job_conclusion" ;;
+    secrets-sync) secrets_sync_conclusion="$job_conclusion" ;;
+    esac
+  done <<<"$job_results"
+
+  case "$update_repos_conclusion" in
+  success|skipped) ;;
+  *) continue ;;
+  esac
+  case "$label_sync_conclusion" in
+  success|skipped) ;;
+  *) continue ;;
+  esac
+  case "$secrets_sync_conclusion" in
+  success|skipped) ;;
+  *) continue ;;
+  esac
+  [ "$distribution_gate_conclusion" = "success" ] || continue
+  since_run="$run_head_sha $run_started_at"
+  break
+done <<<"$scheduled_runs"
 if [ -z "$since_run" ]; then
   echo "Distributing: no successful scheduled run of $workflow_file was found, so the changes since the last distribution cannot be bounded."
   decide true
