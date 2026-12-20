@@ -129,8 +129,6 @@ const stepEnvironmentReferences = (
   return references;
 };
 
-// The environment a step runs with: the job-level and step-level env blocks
-// of the workflow, each secret or token reference replaced by its sentinel.
 const workflowCredentialEnvironment = (
   jobName: string,
   stepNames: string[],
