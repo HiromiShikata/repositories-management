@@ -533,6 +533,12 @@ fi
   }
 });
 
+type DistributionJob = { name: string; conclusion: string };
+
+const createDistributionJobs = (
+  jobs: DistributionJob[],
+): DistributionJob[] => jobs;
+
 test.each([
   {
     name: 'the newest run is the baseline when its distribution jobs succeed despite a failed run conclusion',
@@ -547,7 +553,7 @@ test.each([
       },
     ],
     jobsByRun: {
-      101: [
+      101: createDistributionJobs([
         { name: 'distribution-gate', conclusion: 'success' },
         { name: 'update-repos', conclusion: 'success' },
         { name: 'label-sync', conclusion: 'skipped' },
@@ -557,7 +563,7 @@ test.each([
           name: 'dependency-pull-request-approval',
           conclusion: 'failure',
         },
-      ],
+      ]),
     },
     repositoryCreatedAt: '2026-12-19T10:01:00Z',
     expectedMessage:
@@ -584,18 +590,18 @@ test.each([
       },
     ],
     jobsByRun: {
-      201: [
+      201: createDistributionJobs([
         { name: 'distribution-gate', conclusion: 'success' },
         { name: 'update-repos', conclusion: 'failure' },
         { name: 'label-sync', conclusion: 'success' },
         { name: 'secrets-sync', conclusion: 'success' },
-      ],
-      202: [
+      ]),
+      202: createDistributionJobs([
         { name: 'distribution-gate', conclusion: 'success' },
         { name: 'update-repos', conclusion: 'success' },
         { name: 'label-sync', conclusion: 'success' },
         { name: 'secrets-sync', conclusion: 'skipped' },
-      ],
+      ]),
     },
     repositoryCreatedAt: '2026-12-18T12:01:00Z',
     expectedMessage:
@@ -632,7 +638,7 @@ test.each([
       writeFileSync(
         path.join(root, `jobs-${runId}.json`),
         JSON.stringify({
-          jobs: jobs as Array<{ name: string; conclusion: string }>,
+          jobs,
         }),
       );
     }
