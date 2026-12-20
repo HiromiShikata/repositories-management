@@ -215,18 +215,29 @@ cat >"$fixture_root/ac7-new-repository-repositories.json" <<'JSON'
 [{"name":"new-repository","isArchived":false,"createdAt":"2026-12-20T10:00:00Z"}]
 JSON
 
+cat >"$fixture_root/ac8-created-before-run-started-after-created-runs.json" <<'JSON'
+{"workflow_runs":[{"id":801,"run_started_at":"2026-12-19T14:02:00Z","head_sha":"BASELINE","conclusion":"failure","status":"completed","created_at":"2026-12-19T14:00:00Z"}]}
+JSON
+cat >"$fixture_root/ac8-created-before-run-started-after-created-jobs-801.json" <<'JSON'
+{"jobs":[{"name":"distribution-gate","conclusion":"success"},{"name":"update-repos","conclusion":"success"},{"name":"label-sync","conclusion":"success"},{"name":"secrets-sync","conclusion":"success"}]}
+JSON
+cat >"$fixture_root/ac8-created-before-run-started-after-created-repositories.json" <<'JSON'
+[{"name":"new-repository","isArchived":false,"createdAt":"2026-12-19T14:01:00Z"}]
+JSON
+
 passed=0
 failed=0
 cases=(
-  'run-failure-with-successful-distribution-jobs|ac1-run-failure-with-successful-distribution-jobs|true|repository new-repository was created after 2026-12-19T10:00:00Z.'
-  'newer-update-failure|ac2-newer-update-failure|true|repository new-repository was created after 2026-12-18T12:00:00Z.'
-  'newer-label-failure|ac3-newer-label-failure|true|repository new-repository was created after 2026-12-18T12:00:00Z.'
+  'run-failure-with-successful-distribution-jobs|ac1-run-failure-with-successful-distribution-jobs|true|repository new-repository was created after 2026-12-19T10:00:01Z.'
+  'newer-update-failure|ac2-newer-update-failure|true|repository new-repository was created after 2026-12-18T12:00:01Z.'
+  'newer-label-failure|ac3-newer-label-failure|true|repository new-repository was created after 2026-12-18T12:00:01Z.'
   'distribution-gate-failure|ac4-gate-failure|true|no successful scheduled run'
   'distribution-gate-cancelled|ac4-gate-cancelled|true|no successful scheduled run'
   'distribution-gate-absent|ac4-gate-absent|true|no successful scheduled run'
   'no-qualifying-run|ac5-no-qualifying-run|true|no successful scheduled run'
   'qualifying-baseline-no-change|ac6-qualifying-baseline-no-change|false|Not distributing: no watched file changed since'
-  'new-repository-after-baseline|ac7-new-repository|true|repository new-repository was created after 2026-12-19T12:00:00Z.'
+  'new-repository-after-baseline|ac7-new-repository|true|repository new-repository was created after 2026-12-19T12:00:01Z.'
+  'created-before-run-started-after-created|ac8-created-before-run-started-after-created|true|repository new-repository was created after 2026-12-19T14:00:00Z.'
 )
 for test_name_case in "${cases[@]}"; do
   IFS='|' read -r test_name fixture_name expected_decision expected_message <<<"$test_name_case"
