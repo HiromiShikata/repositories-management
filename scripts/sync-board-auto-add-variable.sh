@@ -7,13 +7,16 @@
 # workflow with the default name, or the scheduled sweep of a CLI). Put the topic only on such a repository, because
 # the per-issue job then skips the issues created by non-bot users.
 # Inputs, read from the environment:
-#   GH_TOKEN           required; token with read access to the owner's projects and write access to repository variables
+#   GH_TOKEN           required; token used only for the owner's projects reads
+#   VARIABLE_TOKEN     optional; token used for the repository variable reads, writes and deletes; defaults to GH_TOKEN
+#   REPO_LIST_TOKEN    optional; token used only for the repository list read; defaults to GH_TOKEN
 #   ORG_NAME           owner (a user or an organization); default HiromiShikata
 #   PROJECT_V2_NODE_ID optional; when set, only that one project board is read instead of every open board
 # Logs counts only. Repository names are never printed, because the logs of a public repository are public.
 set -euo pipefail
 
 : "${GH_TOKEN:?GH_TOKEN is not set}"
+VARIABLE_TOKEN="${VARIABLE_TOKEN:-$GH_TOKEN}"
 ORG_NAME="${ORG_NAME:-HiromiShikata}"
 PROJECT_V2_NODE_ID="${PROJECT_V2_NODE_ID:-}"
 VARIABLE_NAME=BOARD_AUTO_ADD
@@ -78,7 +81,7 @@ AUTO_ADD_REPOSITORIES=$(jq -r --arg prefix "$AUTO_ADD_WORKFLOW_PREFIX" \
   '[.[].nodes[] | select(.enabled == true) | .name | select(startswith($prefix)) | ltrimstr($prefix)] | unique | .[]' \
   <<< "$BOARD_WORKFLOWS")
 
-REPOSITORY_LINES=$(gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived,repositoryTopics \
+REPOSITORY_LINES=$(GH_TOKEN="${REPO_LIST_TOKEN:-$GH_TOKEN}" gh repo list "$ORG_NAME" --limit 1000 --json name,isArchived,repositoryTopics \
   --jq '.[] | select(.isArchived == false) | [.name, ([.repositoryTopics[]?.name] | index("'"$BOARD_AUTO_ADD_TOPIC"'") != null | tostring)] | @tsv') \
   || fail_with_message "could not list the repositories of the owner"
 
@@ -106,7 +109,7 @@ while IFS=$'\t' read -r REPOSITORY_NAME TOPIC_MARKED <&3; do
   fi
 
   CURRENT_ERROR_FILE=$(mktemp)
-  if CURRENT_VALUE=$(gh api "repos/$ORG_NAME/$REPOSITORY_NAME/actions/variables/$VARIABLE_NAME" --jq '.value' 2> "$CURRENT_ERROR_FILE"); then
+  if CURRENT_VALUE=$(GH_TOKEN="$VARIABLE_TOKEN" gh api "repos/$ORG_NAME/$REPOSITORY_NAME/actions/variables/$VARIABLE_NAME" --jq '.value' 2> "$CURRENT_ERROR_FILE"); then
     CURRENT_STATE="present"
   elif grep -q 'HTTP 404' "$CURRENT_ERROR_FILE"; then
     CURRENT_STATE="absent"
@@ -130,7 +133,7 @@ while IFS=$'\t' read -r REPOSITORY_NAME TOPIC_MARKED <&3; do
     else
       WRITE_COMMAND=(gh api --method PATCH "repos/$ORG_NAME/$REPOSITORY_NAME/actions/variables/$VARIABLE_NAME" -f value=true)
     fi
-    if "${WRITE_COMMAND[@]}" > /dev/null 2> "$WRITE_ERROR_FILE"; then
+    if GH_TOKEN="$VARIABLE_TOKEN" "${WRITE_COMMAND[@]}" > /dev/null 2> "$WRITE_ERROR_FILE"; then
       SET_COUNT=$((SET_COUNT + 1))
     else
       echo "WARNING: could not set $VARIABLE_NAME ($(grep -oE 'HTTP [0-9]+' "$WRITE_ERROR_FILE" | head -n1 || echo 'no HTTP status'))" >&2
@@ -141,7 +144,7 @@ while IFS=$'\t' read -r REPOSITORY_NAME TOPIC_MARKED <&3; do
       rm -f "$WRITE_ERROR_FILE"
       continue
     fi
-    if gh api --method DELETE "repos/$ORG_NAME/$REPOSITORY_NAME/actions/variables/$VARIABLE_NAME" > /dev/null 2> "$WRITE_ERROR_FILE"; then
+    if GH_TOKEN="$VARIABLE_TOKEN" gh api --method DELETE "repos/$ORG_NAME/$REPOSITORY_NAME/actions/variables/$VARIABLE_NAME" > /dev/null 2> "$WRITE_ERROR_FILE"; then
       DELETED_COUNT=$((DELETED_COUNT + 1))
     else
       echo "WARNING: could not delete $VARIABLE_NAME ($(grep -oE 'HTTP [0-9]+' "$WRITE_ERROR_FILE" | head -n1 || echo 'no HTTP status'))" >&2
