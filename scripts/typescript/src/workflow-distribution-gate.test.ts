@@ -440,6 +440,80 @@ test.each(scenarios)('$name', (scenario) => {
           ? '0123456789abcdef0123456789abcdef01234567'
           : shas[scenario.since];
     const argumentsFile = path.join(root, 'gh-args');
+    const sinceTime = new Date(
+      Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
+    ).toISOString();
+    const runsFile = path.join(root, 'runs.json');
+    const jobsDirectory = path.join(root, 'jobs');
+    mkdirSync(jobsDirectory);
+    const qualifyingRunId = 1;
+    const qualifyingRun =
+      scenario.since === 'none'
+        ? []
+        : [
+            {
+              id: qualifyingRunId,
+              created_at: sinceTime,
+              run_started_at: sinceTime,
+              head_sha: sinceSha,
+              conclusion: 'failure',
+              status: 'completed',
+            },
+          ];
+    const extraRuns = Array.from(
+      { length: scenario.extraSuccessfulRunLines ?? 0 },
+      (_, index) => ({
+        id: index + 2,
+        created_at: new Date(
+          Date.now() - (48 + index) * hourMilliseconds,
+        ).toISOString(),
+        run_started_at: new Date(
+          Date.now() - (48 + index) * hourMilliseconds,
+        ).toISOString(),
+        head_sha: sinceSha,
+        conclusion: 'success',
+        status: 'completed',
+      }),
+    );
+    const paginationRuns = scenario.sinceRunNeedsPagination
+      ? Array.from({ length: 100 }, (_, index) => ({
+          id: index + 2,
+          created_at: new Date(
+            Date.now() - (2 + index / 100) * hourMilliseconds,
+          ).toISOString(),
+          run_started_at: new Date(
+            Date.now() - (2 + index / 100) * hourMilliseconds,
+          ).toISOString(),
+          head_sha: sinceSha,
+          conclusion: 'success',
+          status: 'completed',
+        }))
+      : [];
+    const runs = scenario.sinceRunNeedsPagination
+      ? [...paginationRuns, ...qualifyingRun]
+      : [...qualifyingRun, ...extraRuns];
+    writeFileSync(runsFile, JSON.stringify({ workflow_runs: runs }));
+    if (scenario.since !== 'none') {
+      writeFileSync(
+        path.join(jobsDirectory, `jobs-${qualifyingRunId}.json`),
+        JSON.stringify({
+          jobs: [
+            { name: 'distribution-gate', conclusion: 'success' },
+            { name: 'update-repos', conclusion: 'success' },
+            { name: 'label-sync', conclusion: 'success' },
+            { name: 'secrets-sync', conclusion: 'success' },
+          ],
+        }),
+      );
+    }
+    for (const run of [...paginationRuns, ...extraRuns]) {
+      writeFileSync(
+        path.join(jobsDirectory, `jobs-${run.id}.json`),
+        JSON.stringify({
+          jobs: [{ name: 'distribution-gate', conclusion: 'failure' }],
+        }),
+      );
+    }
     const stub = path.join(stubDirectory, 'gh');
     writeFileSync(
       stub,
@@ -457,12 +531,32 @@ if [ "$GH_EXIT_CODE" != "0" ]; then
   echo "gh failed" >&2
   exit "$GH_EXIT_CODE"
 fi
-if [ -n "$GH_SINCE_SHA" ] && { [ "\${GH_SINCE_NEEDS_PAGINATION:-0}" != 1 ] || [[ " $* " == *" --paginate "* ]]; }; then
-  printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
-  for ((line = 0; line < GH_EXTRA_RUN_LINES; line += 1)); do
-    printf '%s %s\\n' "$GH_SINCE_SHA" "$GH_SINCE_TIME"
-  done
-fi
+expression="."
+endpoint=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "--jq" ]; then expression="$argument"; fi
+  previous="$argument"
+done
+for argument in "$@"; do
+  case "$argument" in
+    repos/*) endpoint="$argument"; break ;;
+  esac
+done
+case "$endpoint" in
+  */actions/workflows/*/runs?event=schedule\\&per_page=100)
+    jq -r "$expression" "$GH_RUNS_FILE"
+    ;;
+  */actions/runs/*/jobs?per_page=100)
+    run_id="\${endpoint##*/actions/runs/}"
+    run_id="\${run_id%%/*}"
+    jq -r "$expression" "$GH_RUNS_DIR/jobs-$run_id.json"
+    ;;
+  *)
+    printf 'Unexpected gh api endpoint: %s\\n' "$endpoint" >&2
+    exit 1
+    ;;
+esac
 `,
       { mode: 0o755 },
     );
@@ -476,12 +570,8 @@ fi
         PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
         GH_ARGS_FILE: argumentsFile,
         GH_EXIT_CODE: String(scenario.ghExitCode ?? 0),
-        GH_SINCE_SHA: sinceSha,
-        GH_SINCE_NEEDS_PAGINATION: scenario.sinceRunNeedsPagination ? '1' : '0',
-        GH_EXTRA_RUN_LINES: String(scenario.extraSuccessfulRunLines ?? 0),
-        GH_SINCE_TIME: new Date(
-          Date.now() - (scenario.sinceRunHoursAgo ?? 24) * hourMilliseconds,
-        ).toISOString(),
+        GH_RUNS_FILE: runsFile,
+        GH_RUNS_DIR: jobsDirectory,
         GH_REPO_LIST_EXIT_CODE: String(scenario.repositoryListExitCode ?? 0),
         GH_REPO_LIST_JSON: JSON.stringify(
           (scenario.repositories ?? []).map((repo) => ({
@@ -533,7 +623,100 @@ fi
   }
 });
 
-test('the previous successful scheduled run is the newest run with conclusion success, even when newer runs were not successful', () => {
+type DistributionJob = { name: string; conclusion: string };
+
+type DistributionRun = {
+  id: number;
+  created_at: string;
+  run_started_at: string;
+  head_sha: string;
+  conclusion: string;
+  status: string;
+};
+
+type DistributionScenario = {
+  name: string;
+  runs: DistributionRun[];
+  jobsByRun: Record<string, DistributionJob[]>;
+  repositoryCreatedAt: string;
+  expectedMessage: string;
+};
+
+const createDistributionJobs = (
+  jobs: DistributionJob[],
+): DistributionJob[] => jobs;
+
+const distributionScenarios: DistributionScenario[] = [
+  {
+    name: 'the newest run is the baseline when its distribution jobs succeed despite a failed run conclusion',
+    runs: [
+      {
+        id: 101,
+        created_at: '2026-12-19T10:00:00Z',
+        run_started_at: '2026-12-19T10:02:00Z',
+        head_sha: 'BASELINE',
+        conclusion: 'failure',
+        status: 'completed',
+      },
+    ],
+    jobsByRun: {
+      101: createDistributionJobs([
+        { name: 'distribution-gate', conclusion: 'success' },
+        { name: 'update-repos', conclusion: 'success' },
+        { name: 'label-sync', conclusion: 'skipped' },
+        { name: 'secrets-sync', conclusion: 'success' },
+        { name: 'repository-config', conclusion: 'failure' },
+        {
+          name: 'dependency-pull-request-approval',
+          conclusion: 'failure',
+        },
+      ]),
+    },
+    repositoryCreatedAt: '2026-12-19T10:01:00Z',
+    expectedMessage:
+      'repository new-repository was created after 2026-12-19T10:00:00Z.',
+  },
+  {
+    name: 'a newer run with a failed update-repos job is not the baseline',
+    runs: [
+      {
+        id: 201,
+        created_at: '2026-12-19T12:00:00Z',
+        run_started_at: '2026-12-19T12:02:00Z',
+        head_sha: 'NEWER',
+        conclusion: 'success',
+        status: 'completed',
+      },
+      {
+        id: 202,
+        created_at: '2026-12-18T12:00:00Z',
+        run_started_at: '2026-12-18T12:02:00Z',
+        head_sha: 'BASELINE',
+        conclusion: 'failure',
+        status: 'completed',
+      },
+    ],
+    jobsByRun: {
+      201: createDistributionJobs([
+        { name: 'distribution-gate', conclusion: 'success' },
+        { name: 'update-repos', conclusion: 'failure' },
+        { name: 'label-sync', conclusion: 'success' },
+        { name: 'secrets-sync', conclusion: 'success' },
+      ]),
+      202: createDistributionJobs([
+        { name: 'distribution-gate', conclusion: 'success' },
+        { name: 'update-repos', conclusion: 'success' },
+        { name: 'label-sync', conclusion: 'success' },
+        { name: 'secrets-sync', conclusion: 'skipped' },
+      ]),
+    },
+    repositoryCreatedAt: '2026-12-18T12:01:00Z',
+    expectedMessage:
+      'repository new-repository was created after 2026-12-18T12:00:00Z.',
+  },
+];
+
+test.each(distributionScenarios)('$name', (scenario) => {
   const root = mkdtempSync(path.join(tmpdir(), 'distribution-gate-runs-'));
   try {
     const repository = path.join(root, 'repository');
@@ -541,50 +724,44 @@ test('the previous successful scheduled run is the newest run with conclusion su
     mkdirSync(repository);
     mkdirSync(stubDirectory);
     runGit(repository, ['init', '-q', '-b', 'main']);
-    const commits: CommitSpec[] = [
-      {
-        hoursAgo: 200,
-        files: [workflowRelativePath, 'README.md', 'src/app.ts'],
-      },
-      { hoursAgo: 50, files: ['.github/dependabot.yml'] },
-      { hoursAgo: 30, files: ['README.md'] },
-    ];
-    const shas = commits.map((commit, index) => {
-      commit.files.forEach((file) => {
-        const target = path.join(repository, file);
-        mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(
-          target,
-          file === workflowRelativePath
-            ? workflowWithSyncList(['scripts/example-synced.sh'])
-            : `content ${index} ${file}\n`,
-        );
-      });
-      runGit(repository, ['add', '-A']);
-      const date = new Date(
-        Date.now() - commit.hoursAgo * hourMilliseconds,
-      ).toISOString();
-      runGit(repository, ['commit', '-q', '-m', `commit ${index}`], date);
-      return runGit(repository, ['rev-parse', 'HEAD']);
+    mkdirSync(path.dirname(path.join(repository, workflowRelativePath)), {
+      recursive: true,
     });
-    const runAt = (hoursAgo: number): string =>
-      new Date(Date.now() - hoursAgo * hourMilliseconds).toISOString();
-    const unfilteredRuns = {
-      workflow_runs: [
-        { head_sha: shas[2], created_at: runAt(5), conclusion: 'cancelled' },
-        { head_sha: shas[1], created_at: runAt(49), conclusion: 'success' },
-        { head_sha: shas[0], created_at: runAt(199), conclusion: 'success' },
-      ],
-    };
-    const statusFilteredRuns = {
-      workflow_runs: [
-        { head_sha: shas[0], created_at: runAt(199), conclusion: 'success' },
-      ],
-    };
+    writeFileSync(
+      path.join(repository, workflowRelativePath),
+      workflowWithSyncList(['scripts/example-synced.sh']),
+    );
+    mkdirSync(path.dirname(path.join(repository, 'README.md')), {
+      recursive: true,
+    });
+    writeFileSync(path.join(repository, 'README.md'), 'content\n');
+    runGit(repository, ['add', '-A']);
+    runGit(repository, ['commit', '-q', '-m', 'baseline']);
+
     const runsFile = path.join(root, 'runs.json');
-    const filteredRunsFile = path.join(root, 'filtered-runs.json');
-    writeFileSync(runsFile, JSON.stringify(unfilteredRuns));
-    writeFileSync(filteredRunsFile, JSON.stringify(statusFilteredRuns));
+    writeFileSync(
+      runsFile,
+      JSON.stringify({ workflow_runs: scenario.runs }),
+    );
+    for (const [runId, jobs] of Object.entries(scenario.jobsByRun)) {
+      writeFileSync(
+        path.join(root, `jobs-${runId}.json`),
+        JSON.stringify({
+          jobs,
+        }),
+      );
+    }
+    const repositoriesFile = path.join(root, 'repositories.json');
+    writeFileSync(
+      repositoriesFile,
+      JSON.stringify([
+        {
+          name: 'new-repository',
+          isArchived: false,
+          createdAt: scenario.repositoryCreatedAt,
+        },
+      ]),
+    );
     const argumentsFile = path.join(root, 'gh-args');
     const stub = path.join(stubDirectory, 'gh');
     writeFileSync(
@@ -592,20 +769,35 @@ test('the previous successful scheduled run is the newest run with conclusion su
       `#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$GH_ARGS_FILE"
 if [ "$1" = "repo" ]; then
-  printf '%s\\n' "[]"
+  cat "$GH_REPOSITORIES_FILE"
   exit 0
 fi
-expression=""
+expression="."
+endpoint=""
 previous=""
 for argument in "$@"; do
   if [ "$previous" = "--jq" ]; then expression="$argument"; fi
   previous="$argument"
 done
-case "$*" in
-  *status=*) source_file="$GH_FILTERED_RUNS_FILE" ;;
-  *) source_file="$GH_RUNS_FILE" ;;
+for argument in "$@"; do
+  case "$argument" in
+    repos/*) endpoint="$argument"; break ;;
+  esac
+done
+case "$endpoint" in
+  */actions/workflows/*/runs?event=schedule\\&per_page=100)
+    jq -r "$expression" "$GH_RUNS_FILE"
+    ;;
+  */actions/runs/*/jobs?per_page=100)
+    run_id="\${endpoint##*/actions/runs/}"
+    run_id="\${run_id%%/*}"
+    jq -r "$expression" "$GH_RUNS_DIR/jobs-$run_id.json"
+    ;;
+  *)
+    printf 'Unexpected gh api endpoint: %s\\n' "$endpoint" >&2
+    exit 1
+    ;;
 esac
-jq -r "$expression" "$source_file"
 `,
       { mode: 0o755 },
     );
@@ -619,8 +811,8 @@ jq -r "$expression" "$source_file"
         PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
         GH_ARGS_FILE: argumentsFile,
         GH_RUNS_FILE: runsFile,
-        GH_FILTERED_RUNS_FILE: filteredRunsFile,
-        GH_REPO_LIST_JSON: '[]',
+        GH_RUNS_DIR: root,
+        GH_REPOSITORIES_FILE: repositoriesFile,
         GATE_EVENT_NAME: 'schedule',
         GATE_REPOSITORY: 'owner/repository',
         GATE_REPOSITORY_LIST_TOKEN: 'list-token',
@@ -630,12 +822,21 @@ jq -r "$expression" "$source_file"
       },
     });
     expect(result.status).toBe(0);
-    expect(readFileSync(outputFile, 'utf8')).toBe('distribute=false\n');
-    expect(result.stdout).toContain(`no watched file changed since ${shas[1]}`);
+    expect(readFileSync(outputFile, 'utf8')).toBe('distribute=true\n');
+    expect(result.stdout).toContain(scenario.expectedMessage);
     const recorded = readFileSync(argumentsFile, 'utf8');
     expect(recorded).toContain('event=schedule');
     expect(recorded).toContain('per_page=100');
     expect(recorded).not.toContain('status=');
+    expect(recorded).toContain(
+      'repos/owner/repository/actions/workflows/repositories-management.yml/runs',
+    );
+    for (const run of scenario.runs) {
+      expect(recorded).toContain(
+        `repos/owner/repository/actions/runs/${run.id}/jobs`,
+      );
+    }
+    expect(recorded).toContain('repo\nlist\nowner\n');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
