@@ -65,11 +65,13 @@ const ghStubSource = [
   '  if [ -n "$jq_expression" ]; then jq -r "$jq_expression"; else cat; fi',
   '}',
   'if [ "$1" = "repo" ] && [ "$2" = "list" ]; then',
+  '  printf "%s|%s\\n" repo-list "${GH_TOKEN:-}" >> "$state_directory/tokens.log"',
   '  cat "$state_directory/repositories.json" | emit',
   '  exit 0',
   'fi',
   'if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then',
   '  if printf "%s" "$query" | grep -q repositoryOwner; then',
+  '    printf "%s|%s\\n" owner-projects "${GH_TOKEN:-}" >> "$state_directory/tokens.log"',
   '    page="$cursor"',
   '    if [ -z "$page" ] || [ "$page" = "null" ]; then page="page-0"; fi',
   '    if [ ! -f "$state_directory/project-pages/$page.json" ]; then',
@@ -79,11 +81,13 @@ const ghStubSource = [
   '    cat "$state_directory/project-pages/$page.json" | emit',
   '    exit 0',
   '  fi',
+  '  printf "%s|%s\\n" project-node "${GH_TOKEN:-}" >> "$state_directory/tokens.log"',
   '  cat "$state_directory/workflows.json" | emit',
   '  exit 0',
   'fi',
   'if [ "$1" = "api" ] && [ -n "$endpoint" ]; then',
   '  printf "%s %s\\n" "$method" "$endpoint" >> "$state_directory/calls.log"',
+  '  printf "%s|%s\\n" "variable $method" "${GH_TOKEN:-}" >> "$state_directory/tokens.log"',
   '  repository="$(printf "%s" "$endpoint" | sed -E "s#^repos/[^/]+/([^/]+)/actions/variables.*#\\1#")"',
   '  if [ -f "$state_directory/failing-repositories.txt" ] && grep -qxF -- "$repository" "$state_directory/failing-repositories.txt"; then',
   '    echo "gh: Server Error (HTTP 500)" >&2',
@@ -120,11 +124,33 @@ type RunResult = {
   stdout: string;
   stderr: string;
   calls: string[];
+  tokens: TokenRecord[];
   variablesAfter: Record<string, string>;
+};
+
+// One line per gh invocation: the call category and the GH_TOKEN it ran with.
+type TokenRecord = {
+  category: string;
+  token: string;
+};
+
+type TokenOverrides = {
+  gh?: string;
+  variable?: string;
+  repoList?: string;
 };
 
 type RunOptions = {
   useProjectNodeOverride: boolean;
+  tokens?: TokenOverrides;
+};
+
+const parseTokenRecord = (line: string): TokenRecord => {
+  const separator = line.lastIndexOf('|');
+  return {
+    category: line.slice(0, separator),
+    token: line.slice(separator + 1),
+  };
 };
 
 const runSync = (
@@ -222,7 +248,13 @@ const runSync = (
             : {}),
           PATH: `${binDirectory}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
           HOME: process.env.HOME ?? '/root',
-          GH_TOKEN: 'stub-token',
+          GH_TOKEN: options.tokens?.gh ?? 'stub-token',
+          ...(options.tokens?.variable === undefined
+            ? {}
+            : { VARIABLE_TOKEN: options.tokens.variable }),
+          ...(options.tokens?.repoList === undefined
+            ? {}
+            : { REPO_LIST_TOKEN: options.tokens.repoList }),
           ORG_NAME: 'HiromiShikata',
           STUB_STATE_DIRECTORY: stateDirectory,
         },
@@ -234,6 +266,14 @@ const runSync = (
           .readFileSync(callsPath, 'utf8')
           .split('\n')
           .filter((line) => line !== '')
+      : [];
+    const tokensPath = path.join(stateDirectory, 'tokens.log');
+    const tokens = fs.existsSync(tokensPath)
+      ? fs
+          .readFileSync(tokensPath, 'utf8')
+          .split('\n')
+          .filter((line) => line !== '')
+          .map(parseTokenRecord)
       : [];
     const variablesDirectory = path.join(stateDirectory, 'variables');
     const variablesAfter: Record<string, string> = {};
@@ -248,6 +288,7 @@ const runSync = (
       stdout: result.stdout,
       stderr: result.stderr,
       calls,
+      tokens,
       variablesAfter,
     };
   } finally {
@@ -689,5 +730,112 @@ describe('sync-board-auto-add-variable.sh also sets BOARD_AUTO_ADD for repositor
     expect(result.stderr).toContain('FATAL');
     expect(writeCalls(result.calls)).toEqual([]);
     expect(result.variablesAfter).toEqual({ [delta]: 'true' });
+  });
+});
+
+const ownerTokenSentinel = 'owner-token-sentinel';
+const variableTokenSentinel = 'variable-token-sentinel';
+const repositoryListTokenSentinel = 'repository-list-token-sentinel';
+const separateTokens: TokenOverrides = {
+  gh: ownerTokenSentinel,
+  variable: variableTokenSentinel,
+  repoList: repositoryListTokenSentinel,
+};
+
+describe('sync-board-auto-add-variable.sh authenticates each call with the token its role needs', () => {
+  test('every repository variable read, create, update and delete authenticates with the variable token', () => {
+    const result = runSync(mixedScenario, {
+      useProjectNodeOverride: true,
+      tokens: separateTokens,
+    });
+
+    expect(result.status).toBe(0);
+    const variableRecords = result.tokens.filter((record) =>
+      record.category.startsWith('variable '),
+    );
+    expect(new Set(variableRecords.map((record) => record.category))).toEqual(
+      new Set([
+        'variable GET',
+        'variable POST',
+        'variable PATCH',
+        'variable DELETE',
+      ]),
+    );
+    for (const record of variableRecords) {
+      expect(record.token).toBe(variableTokenSentinel);
+    }
+  });
+
+  test('the owner project board reads authenticate with GH_TOKEN', () => {
+    const result = runSync(
+      {
+        projectPages: [
+          {
+            boards: [
+              {
+                closed: false,
+                workflows: [autoAdd(alpha, true)],
+              },
+            ],
+          },
+        ],
+        repositories: [{ name: alpha, isArchived: false }],
+      },
+      { useProjectNodeOverride: false, tokens: separateTokens },
+    );
+
+    expect(result.status).toBe(0);
+    const ownerRecords = result.tokens.filter(
+      (record) => record.category === 'owner-projects',
+    );
+    expect(ownerRecords).toHaveLength(1);
+    for (const record of ownerRecords) {
+      expect(record.token).toBe(ownerTokenSentinel);
+    }
+  });
+
+  test('the single project board read authenticates with GH_TOKEN', () => {
+    const result = runSync(mixedScenario, {
+      useProjectNodeOverride: true,
+      tokens: separateTokens,
+    });
+
+    const projectRecords = result.tokens.filter(
+      (record) => record.category === 'project-node',
+    );
+    expect(projectRecords).toHaveLength(1);
+    for (const record of projectRecords) {
+      expect(record.token).toBe(ownerTokenSentinel);
+    }
+  });
+
+  test('the repository list read authenticates with REPO_LIST_TOKEN', () => {
+    const result = runSync(mixedScenario, {
+      useProjectNodeOverride: true,
+      tokens: separateTokens,
+    });
+
+    const repoListRecords = result.tokens.filter(
+      (record) => record.category === 'repo-list',
+    );
+    expect(repoListRecords).toHaveLength(1);
+    for (const record of repoListRecords) {
+      expect(record.token).toBe(repositoryListTokenSentinel);
+    }
+  });
+
+  test('the variable calls fall back to GH_TOKEN when VARIABLE_TOKEN is not set', () => {
+    const result = runSync(mixedScenario, {
+      useProjectNodeOverride: true,
+      tokens: { gh: ownerTokenSentinel },
+    });
+
+    const variableRecords = result.tokens.filter((record) =>
+      record.category.startsWith('variable '),
+    );
+    expect(variableRecords.length).toBeGreaterThan(0);
+    for (const record of variableRecords) {
+      expect(record.token).toBe(ownerTokenSentinel);
+    }
   });
 });

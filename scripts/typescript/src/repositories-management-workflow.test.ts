@@ -82,30 +82,88 @@ const jobLevelEnvironmentReferences = (
 
 const patCredential = 'pat-credential-sentinel';
 const appTokenCredential = 'app-token-sentinel';
+const hsBotAppIdValue = 'hs-bot-app-id-sentinel';
+const hsBotClientIdValue = 'hs-bot-client-id-sentinel';
+const hsBotPrivateKeyValue = 'hs-bot-private-key-sentinel';
 const organizationName = 'HiromiShikata';
 const repositoryConfigJobName = 'repository-config';
 const personalAccessTokenReference = '${{ secrets.GH_TOKEN }}';
+const appTokenReference = '${{ steps.app-token.outputs.token }}';
 
-const sentinelForCredentialReference = (reference: string): string => {
-  if (reference === personalAccessTokenReference) {
-    return patCredential;
-  }
-  throw new Error(
-    `no sentinel is defined for the credential reference ${reference}`,
-  );
+const sentinelsByCredentialReference: Record<string, string> = {
+  [personalAccessTokenReference]: patCredential,
+  [appTokenReference]: appTokenCredential,
+  '${{ secrets.HS_BOT_GH_AP_APP_ID }}': hsBotAppIdValue,
+  '${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}': hsBotClientIdValue,
+  '${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}': hsBotPrivateKeyValue,
 };
 
-const repositoryConfigEnvironment: Record<string, string> = Object.fromEntries(
-  Object.entries(jobLevelEnvironmentReferences(repositoryConfigJobName)).map(
-    ([name, reference]) => [name, sentinelForCredentialReference(reference)],
-  ),
-);
+const sentinelForCredentialReference = (reference: string): string => {
+  const sentinel = sentinelsByCredentialReference[reference];
+  if (sentinel === undefined) {
+    throw new Error(
+      `no sentinel is defined for the credential reference ${reference}`,
+    );
+  }
+  return sentinel;
+};
+
+const stepEnvironmentReferences = (
+  stepName: string,
+): Record<string, string> => {
+  const lines = extractStepBlock(stepName).split('\n');
+  const environmentLineIndex = lines.findIndex(
+    (line) => line === '        env:',
+  );
+  if (environmentLineIndex === -1) {
+    return {};
+  }
+  const references: Record<string, string> = {};
+  for (const line of lines.slice(environmentLineIndex + 1)) {
+    const declaration = /^ {10}([A-Za-z0-9_]+): (.+)$/.exec(line);
+    if (declaration === null) {
+      break;
+    }
+    references[declaration[1]] = declaration[2];
+  }
+  return references;
+};
+
+// The environment a step runs with: the job-level and step-level env blocks
+// of the workflow, each secret or token reference replaced by its sentinel.
+const workflowCredentialEnvironment = (
+  jobName: string,
+  stepNames: string[],
+): Record<string, string> => {
+  const references: Record<string, string> = {
+    ...jobLevelEnvironmentReferences(jobName),
+  };
+  for (const stepName of stepNames) {
+    Object.assign(references, stepEnvironmentReferences(stepName));
+  }
+  return Object.fromEntries(
+    Object.entries(references).map(([name, reference]) => [
+      name,
+      sentinelForCredentialReference(reference),
+    ]),
+  );
+};
 
 const planRestrictionResponseBody =
   '{"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}';
 
 const ghStubSource = `#!/usr/bin/env bash
 set -euo pipefail
+args_json="$(printf '%s\\n' "$@" | jq -R . | jq -sc .)"
+stdin_body=""
+if [ "\${1:-}" = "secret" ]; then
+  stdin_body="$(cat)"
+fi
+jq -cn --argjson args "$args_json" --arg token "\${GH_TOKEN:-}" --arg stdin "$stdin_body" \\
+  '{args: $args, token: $token, stdin: $stdin}' >> "$STUB_GH_CALL_LOG"
+if [ "\${1:-}" = "secret" ] || [ "\${1:-}" = "pr" ]; then
+  exit 0
+fi
 if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "list" ]; then
   requested_fields=""
   previous=""
@@ -132,13 +190,21 @@ if [ "\${1:-}" = "api" ]; then
   done
   printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
   case "$endpoint" in
+    repos/*/pulls/[0-9]*)
+      repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls/.*#\\1#')"
+      pull_request_number="$(printf '%s' "$endpoint" | sed -E 's#.*/pulls/([0-9]+)$#\\1#')"
+      jq -c --arg repository "$repository" --argjson number "$pull_request_number" \\
+        '(.[$repository] // []) | map(select(.number == $number)) | .[0] | {head: {sha: .headSha, ref: .headRef, repo: {full_name: .headRepository}}}' \\
+        "$STUB_DEPENDABOT_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
+      exit 0
+      ;;
     repos/*/pulls*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls.*#\\1#')"
       case "$jq_expression" in
         *.head.sha*)
           jq -c --arg repository "$repository" --slurpfile updated "$STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON" --slurpfile common "$STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON" \\
             '(.[$repository] // []) | to_entries | map(. as $entry | {head: {ref: (if ((($common[0][$repository] // []) | index($entry.key)) != null) then "project-common/update-common-files-20261213012807" else "feature" end), sha: ($repository + "-pull-request-" + (.key | tostring))}, updated_at: (($updated[0][$repository] // [])[.key] // "2099-01-01T00:00:00Z")})' \\
-            "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "$jq_expression"
+            "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "\${jq_expression:-.}"
           ;;
         *)
           for stub_gh_pulls_listing_failure_repository in $STUB_GH_PULLS_LISTING_FAILURE_REPOSITORIES; do
@@ -148,7 +214,7 @@ if [ "\${1:-}" = "api" ]; then
             fi
           done
           jq -c --arg repository "$repository" \\
-            '(.[$repository] // []) | map({number: .number, user: {login: .login}})' \\
+            '(.[$repository] // []) | map({number: .number, html_url: .htmlUrl, user: {login: .login}, head: {ref: .headRef, repo: {full_name: .headRepository}}})' \\
             "$STUB_DEPENDABOT_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
           ;;
       esac
@@ -158,8 +224,8 @@ if [ "\${1:-}" = "api" ]; then
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/commits/.*#\\1#')"
       pull_request_index="$(printf '%s' "$endpoint" | sed -E 's#.*-pull-request-([0-9]+)/check-runs.*#\\1#')"
       jq -c --arg repository "$repository" --argjson index "$pull_request_index" \\
-        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: .}))}' \\
-        "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "$jq_expression"
+        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success"}))}' \\
+        "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "\${jq_expression:-.}"
       exit 0
       ;;
     repos/*/contents/.github/workflows/umino-project.yml*)
@@ -339,6 +405,38 @@ type StepRunResult = {
   output: string;
   requests: RecordedRequest[];
   readOnlyEndpoints: string[];
+  ghCalls: GhCall[];
+};
+
+type GhCall = {
+  args: string[];
+  token: string;
+  stdin: string;
+};
+
+const parseGhCall = (loggedLine: string): GhCall => {
+  const parsed: unknown = JSON.parse(loggedLine);
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('args' in parsed) ||
+    !('token' in parsed) ||
+    !('stdin' in parsed) ||
+    !Array.isArray(parsed.args) ||
+    typeof parsed.token !== 'string' ||
+    typeof parsed.stdin !== 'string'
+  ) {
+    throw new Error(
+      `the gh stub logged a line that is not a recorded call: ${loggedLine}`,
+    );
+  }
+  return {
+    args: parsed.args.filter(
+      (argument): argument is string => typeof argument === 'string',
+    ),
+    token: parsed.token,
+    stdin: parsed.stdin,
+  };
 };
 
 const parseRecordedRequest = (loggedLine: string): RecordedRequest => {
@@ -369,7 +467,14 @@ const parseRecordedRequest = (loggedLine: string): RecordedRequest => {
 
 const emptyRulesetListResponse = '[]';
 
-type DependabotPullRequestEntry = { number: number; login: string };
+type DependabotPullRequestEntry = {
+  number: number;
+  login: string;
+  htmlUrl?: string;
+  headRef?: string;
+  headSha?: string;
+  headRepository?: string;
+};
 
 type RepositoryVariableState =
   | { status: 'found'; value: string }
@@ -377,6 +482,7 @@ type RepositoryVariableState =
   | { status: 'error' };
 
 type StepRunRequest = {
+  jobName?: string;
   stepNames: string[];
   repositories: RepositoryListEntry[];
   getResponseBody?: string;
@@ -397,6 +503,7 @@ type StepRunRequest = {
 };
 
 const runStepScripts = ({
+  jobName = repositoryConfigJobName,
   stepNames,
   repositories,
   getResponseBody = emptyRulesetListResponse,
@@ -464,6 +571,8 @@ const runStepScripts = ({
   );
   const ghApiLogPath = path.join(sandbox, 'gh-api.log');
   fs.writeFileSync(ghApiLogPath, '');
+  const ghCallLogPath = path.join(sandbox, 'gh-calls.log');
+  fs.writeFileSync(ghCallLogPath, '');
   const repositoryVariablesPath = path.join(
     sandbox,
     'repository-variables.json',
@@ -501,10 +610,11 @@ const runStepScripts = ({
     env: {
       PATH: `${stubDirectory}:${process.env.PATH ?? ''}`,
       HOME: sandbox,
-      ...repositoryConfigEnvironment,
+      ...workflowCredentialEnvironment(jobName, stepNames),
       APP_TOKEN: appTokenCredential,
       STUB_REPOSITORY_LIST_JSON: repositoryListPath,
       STUB_CURL_LOG: curlLogPath,
+      STUB_GH_CALL_LOG: ghCallLogPath,
       STUB_GET_RESPONSE_BODY: getResponseBodyPath,
       STUB_PROTECTION_RESPONSE_BODY: protectionResponseBodyPath,
       STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON: openPullRequestCheckRunsPath,
@@ -544,6 +654,11 @@ const runStepScripts = ({
       .readFileSync(ghApiLogPath, 'utf8')
       .split('\n')
       .filter((line) => line.length > 0),
+    ghCalls: fs
+      .readFileSync(ghCallLogPath, 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map(parseGhCall),
   };
 };
 
@@ -757,44 +872,189 @@ const liveBranchProtectionPayloadContexts = (): string[] => {
 const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
 
 describe('repository-config admin API credential', () => {
-  test('merge settings requests authenticate with the personal access token', () => {
+  test('merge settings requests authenticate with the App token', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, mergeSettingsStepName],
       repositories: twoRepositories,
     });
     expect(result.requests).toHaveLength(2);
     expect(result.requests.map((request) => request.authorization)).toEqual([
-      `token ${patCredential}`,
-      `token ${patCredential}`,
+      `token ${appTokenCredential}`,
+      `token ${appTokenCredential}`,
     ]);
   });
 
-  test('branch protection requests authenticate with the personal access token', () => {
+  test('branch protection requests authenticate with the App token', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, branchProtectionStepName],
       repositories: twoRepositories,
     });
     expect(writeRequests(result)).toHaveLength(2);
     for (const request of result.requests) {
-      expect(request.authorization).toBe(`token ${patCredential}`);
+      expect(request.authorization).toBe(`token ${appTokenCredential}`);
     }
   });
 
-  test('ruleset requests authenticate with the personal access token', () => {
+  test('ruleset requests authenticate with the App token', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, rulesetStepName],
       repositories: twoRepositories,
     });
     expect(result.requests).toHaveLength(4);
     for (const request of result.requests) {
-      expect(request.authorization).toBe(`token ${patCredential}`);
+      expect(request.authorization).toBe(`token ${appTokenCredential}`);
     }
   });
 
-  test('repository-config declares the personal access token in its own job-level env block', () => {
-    expect(jobLevelEnvironmentReferences(repositoryConfigJobName)).toEqual({
-      GH_TOKEN: personalAccessTokenReference,
+  test('Dependabot security update disablement requests authenticate with the App token', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, dependabotSecurityUpdateDisablementStepName],
+      repositories: [mainDefaultBranchRepository],
+      dependabotPullRequests: {
+        [mainDefaultBranchRepository.name]: [
+          { number: 41, login: 'dependabot[bot]' },
+        ],
+      },
     });
+    expect(requestSummaries(result)).toEqual([
+      `DELETE ${automatedSecurityFixesUrl(mainDefaultBranchRepository.name)}`,
+      `PATCH ${pullRequestUrl(mainDefaultBranchRepository.name, 41)}`,
+    ]);
+    for (const request of result.requests) {
+      expect(request.authorization).toBe(`token ${appTokenCredential}`);
+    }
+  });
+
+  test('Renovate pull request closure requests authenticate with the App token', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, renovatePullRequestClosureStepName],
+      repositories: [mainDefaultBranchRepository],
+      dependabotPullRequests: {
+        [mainDefaultBranchRepository.name]: [
+          { number: 61, login: 'renovate[bot]' },
+        ],
+      },
+    });
+    expect(requestSummaries(result)).toEqual([
+      `PATCH ${pullRequestUrl(mainDefaultBranchRepository.name, 61)}`,
+    ]);
+    for (const request of result.requests) {
+      expect(request.authorization).toBe(`token ${appTokenCredential}`);
+    }
+  });
+
+  test('the repository-config job-level env block references no secrets.GH_TOKEN', () => {
+    expect(
+      Object.values(
+        jobLevelEnvironmentReferences(repositoryConfigJobName),
+      ).filter((reference) => reference.includes('secrets.GH_TOKEN')),
+    ).toEqual([]);
+  });
+});
+
+const dependencyApprovalJobName = 'dependency-pull-request-approval';
+const dependencyApprovalStepName = 'Approve dependency update pull requests';
+const dependencyApprovalRepository: RepositoryListEntry = {
+  name: 'repository-with-common-update-pr',
+  isArchived: false,
+  isPrivate: false,
+  isFork: false,
+  defaultBranchRef: { name: 'main' },
+};
+
+const runDependencyApprovalStep = (): StepRunResult =>
+  runStepScriptsExpectingSuccess({
+    jobName: dependencyApprovalJobName,
+    stepNames: [dependencyApprovalStepName],
+    repositories: [dependencyApprovalRepository],
+    dependabotPullRequests: {
+      [dependencyApprovalRepository.name]: [
+        {
+          number: 0,
+          login: 'hs-bot-gh-app[bot]',
+          htmlUrl: `https://github.com/${organizationName}/${dependencyApprovalRepository.name}/pull/0`,
+          headRef: 'project-common/update-common-files-20261213012807',
+          headSha: `${dependencyApprovalRepository.name}-pull-request-0`,
+          headRepository: `${organizationName}/${dependencyApprovalRepository.name}`,
+        },
+      ],
+    },
+    openPullRequestCheckRuns: {
+      [dependencyApprovalRepository.name]: [['passing-check']],
+    },
+  });
+
+describe('dependency-pull-request-approval credentials', () => {
+  test('the check-run state read authenticates with the App token', () => {
+    const checkRunCalls = runDependencyApprovalStep().ghCalls.filter((call) =>
+      call.args.some((argument) => argument.includes('/check-runs')),
+    );
+    expect(checkRunCalls).toHaveLength(1);
+    expect(checkRunCalls[0].token).toBe(appTokenCredential);
+  });
+
+  test('the approve and merge calls authenticate with the owner token', () => {
+    const pullRequestCalls = runDependencyApprovalStep().ghCalls.filter(
+      (call) => call.args[0] === 'pr',
+    );
+    expect(
+      pullRequestCalls.map((call) => call.args.slice(0, 2).join(' ')),
+    ).toEqual(['pr review', 'pr merge']);
+    for (const call of pullRequestCalls) {
+      expect(call.token).toBe(patCredential);
+    }
+  });
+});
+
+const secretsSyncJobName = 'secrets-sync';
+const secretsSyncStepName =
+  'Upsert hs-bot-gh-ap App credentials to all non-archived repos';
+const secretsSyncRepository: RepositoryListEntry = {
+  name: 'repository-receiving-secrets',
+  isArchived: false,
+  isPrivate: false,
+  isFork: false,
+  defaultBranchRef: { name: 'main' },
+};
+
+const runSecretsSyncStep = (): StepRunResult =>
+  runStepScriptsExpectingSuccess({
+    jobName: secretsSyncJobName,
+    stepNames: [secretsSyncStepName],
+    repositories: [secretsSyncRepository],
+  });
+
+const dependabotSecretCalls = (result: StepRunResult): GhCall[] =>
+  result.ghCalls.filter(
+    (call) =>
+      call.args[0] === 'secret' &&
+      call.args.includes('--app') &&
+      call.args.includes('dependabot'),
+  );
+
+describe('secrets-sync Dependabot secret writes', () => {
+  test('the Dependabot HS_BOT_GH_AP writes authenticate with the App token', () => {
+    const hsBotCalls = dependabotSecretCalls(runSecretsSyncStep()).filter(
+      (call) => call.args[2].startsWith('HS_BOT_GH_AP_'),
+    );
+    expect(hsBotCalls.map((call) => call.args[2])).toEqual([
+      'HS_BOT_GH_AP_APP_ID',
+      'HS_BOT_GH_AP_CLIENT_ID',
+      'HS_BOT_GH_AP_PRIVATE_KEY',
+    ]);
+    for (const call of hsBotCalls) {
+      expect(call.token).toBe(appTokenCredential);
+    }
+  });
+
+  test('the Dependabot GH_TOKEN copy carries the owner token value and authenticates with the App token', () => {
+    const copyCalls = dependabotSecretCalls(runSecretsSyncStep()).filter(
+      (call) => call.args[2] === 'GH_TOKEN',
+    );
+    expect(copyCalls).toHaveLength(1);
+    const bodyFlagIndex = copyCalls[0].args.indexOf('--body');
+    expect(copyCalls[0].args[bodyFlagIndex + 1]).toBe(patCredential);
+    expect(copyCalls[0].token).toBe(appTokenCredential);
   });
 });
 
