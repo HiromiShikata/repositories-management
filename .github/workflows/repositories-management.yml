@@ -598,21 +598,24 @@ jobs:
               sleep 5s
               continue
             fi
-            REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
-            if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
+            REQUIRED_CONTEXT_LINES="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            if [ "$REQUEST_EXIT_CODE" -ne 0 ] || [ -z "$REQUIRED_CONTEXT_LINES" ]; then
               if printf '%s\n' "$ALREADY_REQUIRED_CONTEXTS" | grep -Fxq 'ci'; then
                 echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO, and it already requires the ci status check, so it is not reconfigured; continuing with the remaining repositories"
                 FAILED_REPOS="$FAILED_REPOS $REPO"
                 sleep 5s
                 continue
               fi
-              echo "WARNING: the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable or the app of a required check could not be resolved for $REPO; retrying with umino-job"
-              REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH" umino-job)" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
-              if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
-                FAILED_REPOS="$FAILED_REPOS $REPO"
-                sleep 5s
-                continue
-              fi
+              echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO; applying the default required status check contexts"
+              REQUIRED_CONTEXT_LINES="umino-job"
+            fi
+            mapfile -t REQUIRED_CONTEXT_ARGS <<< "$REQUIRED_CONTEXT_LINES"
+            REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH" "${REQUIRED_CONTEXT_ARGS[@]}")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
+              echo "WARNING: could not resolve the app of a required status check for $REPO; continuing with the remaining repositories"
+              FAILED_REPOS="$FAILED_REPOS $REPO"
+              sleep 5s
+              continue
             fi
             REQUIRED_CONTEXT_LINES="$(printf '%s\n' "$REQUIRED_CHECKS_JSON" | jq -r '.[].context')"
             REQUIRED_CONTEXTS="$(printf '%s\n' "$REQUIRED_CONTEXT_LINES" | jq -Rs -r 'rtrimstr("\n") | split("\n") | join(", ")')"
