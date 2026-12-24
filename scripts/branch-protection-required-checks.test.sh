@@ -56,6 +56,12 @@ EOF
 cat >"$fixture/ambiguous-check-mainsha.json" <<'EOF'
 {"check_runs":[{"name":"umino-job","app":{"id":15368}},{"name":"umino-job","app":{"id":99999}}]}
 EOF
+cat >"$fixture/ambiguous-branch.json" <<'EOF'
+{"commit":{"sha":"mainsha"}}
+EOF
+cat >"$fixture/ambiguous-pulls.json" <<'EOF'
+[]
+EOF
 cat >"$fixture/protection-protection.json" <<'EOF'
 {"required_status_checks":{"checks":[{"context":"umino-job","app_id":15368}]}}
 EOF
