@@ -56,9 +56,12 @@ for context in "${CONTEXTS[@]}"; do
     done <<< "$CHECK_RUNS"
   done <<< "$SHAS"
 
-  APP_ID_COUNT="$(printf '%s\n' "$APP_IDS" | awk 'NF { count++ } END { print count + 0 }')"
+  # APP_IDS is a space-separated token list; unquoted expansion counts tokens, not lines.
+  # shellcheck disable=SC2086
+  APP_ID_COUNT="$(printf '%s\n' $APP_IDS | awk 'NF { count++ } END { print count + 0 }')"
   if [ "$APP_ID_COUNT" -eq 1 ]; then
-    APP_ID="$(printf '%s\n' "$APP_IDS" | awk 'NF { print; exit }')"
+    # shellcheck disable=SC2086
+    APP_ID="$(printf '%s\n' $APP_IDS | awk 'NF { print; exit }')"
     RESULTS="$(jq -c --arg context "$context" --argjson app_id "$APP_ID" '. + [{context: $context, app_id: $app_id}]' <<< "$RESULTS")" || exit 1
     continue
   fi
@@ -87,12 +90,15 @@ for context in "${CONTEXTS[@]}"; do
       *) PROTECTION_IDS="$PROTECTION_IDS $app_id" ;;
     esac
   done <<< "$PROTECTION_OUTPUT"
-  PROTECTION_ID_COUNT="$(printf '%s\n' "$PROTECTION_IDS" | awk 'NF { count++ } END { print count + 0 }')"
+  # PROTECTION_IDS is a space-separated token list; unquoted expansion counts tokens, not lines.
+  # shellcheck disable=SC2086
+  PROTECTION_ID_COUNT="$(printf '%s\n' $PROTECTION_IDS | awk 'NF { count++ } END { print count + 0 }')"
   [ "$PROTECTION_ID_COUNT" -eq 1 ] || {
     echo "ERROR: app id for required status check $context is unresolved or ambiguous for $REPOSITORY" >&2
     exit 3
   }
-  APP_ID="$(printf '%s\n' "$PROTECTION_IDS" | awk 'NF { print; exit }')"
+  # shellcheck disable=SC2086
+  APP_ID="$(printf '%s\n' $PROTECTION_IDS | awk 'NF { print; exit }')"
   RESULTS="$(jq -c --arg context "$context" --argjson app_id "$APP_ID" '. + [{context: $context, app_id: $app_id}]' <<< "$RESULTS")" || exit 1
 done
 
