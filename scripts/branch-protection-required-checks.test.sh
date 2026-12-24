@@ -68,6 +68,15 @@ EOF
 cat >"$fixture/protection-pulls.json" <<'EOF'
 []
 EOF
+cat >"$fixture/missing-branch.json" <<'EOF'
+{"commit":{"sha":"mainsha"}}
+EOF
+cat >"$fixture/missing-pulls.json" <<'EOF'
+[]
+EOF
+cat >"$fixture/missing-check-mainsha.json" <<'EOF'
+{"check_runs":[]}
+EOF
 
 failures=0
 run_case() {
@@ -80,9 +89,9 @@ run_case() {
 }
 run_case base 0 '[{"context":"umino-job","app_id":15368}]' owner/repo main
 run_case true 0 '[{"context":"ci","app_id":15368},{"context":"umino-job","app_id":15368}]' owner/repo main
-run_case ambiguous 1 '' owner/repo main umino-job
+run_case ambiguous 3 '' owner/repo main umino-job
 run_case protection 0 '[{"context":"umino-job","app_id":15368}]' owner/repo main umino-job
-run_case missing 1 '' owner/repo main umino-job
+run_case missing 3 '' owner/repo main umino-job
 run_case base 0 '[{"context":"umino-job","app_id":15368}]' owner/repo main umino-job
 run_case base 2 '' ownerrepo main
 run_case failing 1 '' owner/repo main
