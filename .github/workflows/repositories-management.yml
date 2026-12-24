@@ -437,7 +437,7 @@ jobs:
           already_required_status_check_contexts() {
             local repository_slug="$1" default_branch="$2" body
             body="$(gh_admin_api GET "https://api.github.com/repos/$repository_slug/branches/$default_branch/protection" "" "200 404")" || return $?
-            printf '%s' "$body" | jq -r 'if type == "object" and (.required_status_checks | type) == "object" then ((.required_status_checks.contexts // [])[]) else empty end'
+            printf '%s' "$body" | jq -r 'if type == "object" and (.required_status_checks | type) == "object" then ((.required_status_checks.contexts // [])[], (.required_status_checks.checks // [])[].context) else empty end'
           }
           PULL_REQUEST_ACTIVITY_CUTOFF="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           status_check_contexts_every_open_pull_request_reports() {
@@ -551,7 +551,6 @@ jobs:
           source /tmp/gh_admin_api.sh
           ORG_NAME="${{ env.ORG_NAME }}"
           REPO_LIST=$(GH_TOKEN="$GH_APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived,isPrivate,isFork,defaultBranchRef | jq -r '.[] | select(.isArchived == false and (.name | startswith("test-") | not)) | [.name, (.isPrivate | tostring), (.isFork | tostring), .defaultBranchRef.name] | @tsv')
-          BRANCH_PROTECTION_PAYLOAD='{ "required_status_checks": { "strict": false, "contexts": ["umino-job"] }, "enforce_admins": false, "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": false }, "restrictions": null, "required_linear_history": false, "allow_force_pushes": false, "allow_deletions": false, "required_conversation_resolution": true }'
           # termux-app has classic branch protection disabled repository-wide because its default branch is guarded by a repository ruleset instead of classic branch protection, so this request can never succeed there.
           RULESET_PROTECTED_REPOSITORIES="termux-app"
           # deepmerge-yaml is a public fork of an upstream project this account tracks rather than develops, so its continuous integration is the upstream project's and reports only Build and Lint; this request would succeed there and would permanently block its every pull request against six required contexts that will never report.
@@ -608,17 +607,36 @@ jobs:
                 continue
               fi
               echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO; applying the default required status check contexts"
-              REQUIRED_CONTEXT_LINES="$(printf '%s\n' "$BRANCH_PROTECTION_PAYLOAD" | jq -r '.required_status_checks.contexts[]')"
+              REQUIRED_CONTEXT_LINES="umino-job"
             fi
+            mapfile -t REQUIRED_CONTEXT_ARGS <<< "$REQUIRED_CONTEXT_LINES"
+            REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH" "${REQUIRED_CONTEXT_ARGS[@]}")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            if [ "$REQUEST_EXIT_CODE" -eq 3 ]; then
+              echo "WARNING: not protecting $REPO because the app of a required status check it must report could not be established from its check runs or its existing protection, so requiring it would make its pull requests permanently unmergeable"
+              sleep 5s
+              continue
+            fi
+            if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
+              echo "WARNING: could not resolve the app of a required status check for $REPO; continuing with the remaining repositories"
+              FAILED_REPOS="$FAILED_REPOS $REPO"
+              sleep 5s
+              continue
+            fi
+            REQUIRED_CONTEXT_LINES="$(printf '%s\n' "$REQUIRED_CHECKS_JSON" | jq -r '.[].context')"
             REQUIRED_CONTEXTS="$(printf '%s\n' "$REQUIRED_CONTEXT_LINES" | jq -Rs -r 'rtrimstr("\n") | split("\n") | join(", ")')"
             ACTIVITY_CUTOFF=""
             if printf '%s\n' "$REQUIRED_CONTEXT_LINES" | grep -Fxq 'ci'; then
               ACTIVITY_CUTOFF="$PULL_REQUEST_ACTIVITY_CUTOFF"
             fi
-            REPO_PAYLOAD="$(printf '%s' "$BRANCH_PROTECTION_PAYLOAD" | jq -c --argjson contexts "$(printf '%s\n' "$REQUIRED_CONTEXT_LINES" | jq -Rs -c 'rtrimstr("\n") | split("\n")')" '.required_status_checks.contexts = $contexts')"
+            REPO_PAYLOAD="$("$GITHUB_WORKSPACE/scripts/branch-protection-payload.sh" full "$REQUIRED_CHECKS_JSON")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
+              FAILED_REPOS="$FAILED_REPOS $REPO"
+              sleep 5s
+              continue
+            fi
             UNPROVEN_CONTEXTS="$(unproven_required_status_check_contexts "$ORG_NAME/$REPO" "$ALREADY_REQUIRED_CONTEXTS" "$REQUIRED_CONTEXT_LINES" "$ACTIVITY_CUTOFF")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
             if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
-              echo "WARNING: failed to establish which status check contexts $REPO reports; continuing with the remaining repositories"
+              echo "WARNING: failed to establish which status checks $REPO reports; continuing with the remaining repositories"
               FAILED_REPOS="$FAILED_REPOS $REPO"
               sleep 5s
               continue
@@ -639,8 +657,7 @@ jobs:
                 continue
               fi
               if printf '%s\n' "$REQUIRED_CONTEXT_LINES" | grep -Fxq 'ci'; then
-                REQUIRED_CONTEXTS_JSON="$(printf '%s\n' "$REQUIRED_CONTEXT_LINES" | jq -Rs -c 'rtrimstr("\n") | split("\n")')"
-                REQUIRED_STATUS_CHECKS_PAYLOAD="$(jq -cn --argjson contexts "$REQUIRED_CONTEXTS_JSON" '{strict: false, contexts: $contexts}')"
+                REQUIRED_STATUS_CHECKS_PAYLOAD="$("$GITHUB_WORKSPACE/scripts/branch-protection-payload.sh" required-status-checks "$REQUIRED_CHECKS_JSON")"
                 gh_admin_api PATCH "https://api.github.com/repos/$ORG_NAME/$REPO/branches/$DEFAULT_BRANCH/protection/required_status_checks" "$REQUIRED_STATUS_CHECKS_PAYLOAD" "200" "$GH_APP_TOKEN" > /dev/null && PATCH_EXIT_CODE=0 || PATCH_EXIT_CODE=$?
                 if [ "$PATCH_EXIT_CODE" -eq 0 ]; then
                   echo "WARNING: the full branch protection update failed for $REPO, so only its required status checks were updated to: $REQUIRED_CONTEXTS"
