@@ -611,6 +611,11 @@ jobs:
             fi
             mapfile -t REQUIRED_CONTEXT_ARGS <<< "$REQUIRED_CONTEXT_LINES"
             REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH" "${REQUIRED_CONTEXT_ARGS[@]}")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
+            if [ "$REQUEST_EXIT_CODE" -eq 3 ]; then
+              echo "WARNING: not protecting $REPO because the app of a required status check it must report could not be established from its check runs or its existing protection, so requiring it would make its pull requests permanently unmergeable"
+              sleep 5s
+              continue
+            fi
             if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
               echo "WARNING: could not resolve the app of a required status check for $REPO; continuing with the remaining repositories"
               FAILED_REPOS="$FAILED_REPOS $REPO"
