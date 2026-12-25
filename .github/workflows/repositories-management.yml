@@ -674,6 +674,9 @@ jobs:
             fi
             echo "Branch protection settings updated for $REPO"
             CONFIGURED_COUNT=$((CONFIGURED_COUNT + 1))
+            if ! "$GITHUB_WORKSPACE/scripts/promote-pending-repository-ci-variable.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH"; then
+              FAILED_REPOS="$FAILED_REPOS $REPO"
+            fi
             sleep 5s
           done <<< "$REPO_LIST"
           report_fleet_loop_outcome "branch protection" "$CONFIGURED_COUNT" "$CONSIDERED_COUNT" "$FAILED_REPOS" || exit 1
