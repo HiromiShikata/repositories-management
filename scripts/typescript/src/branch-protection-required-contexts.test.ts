@@ -124,6 +124,11 @@ describe('branch-protection-required-contexts.sh', () => {
         expectedLines: repositoryCiContexts,
       },
       {
+        name: 'value is pending',
+        value: 'pending',
+        expectedLines: repositoryCiContexts,
+      },
+      {
         name: 'value is false',
         value: 'false',
         expectedLines: defaultContexts,
