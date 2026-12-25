@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints the required status check contexts for one repository's default branch protection, one per line.
-# A repository whose PULL_REQUEST_CHECKS_IN_REPOSITORY_CI Actions variable is exactly "true" runs the shared
-# pull request checks inside its own ci job, so it requires ci and umino-job; every other repository gets only
-# umino-job as the default required status check context. A repository that cannot be read is an error: no default is printed on stdout.
+# A repository whose PULL_REQUEST_CHECKS_IN_REPOSITORY_CI Actions variable is exactly "true" or "pending"
+# requires ci and umino-job; every other repository gets only umino-job as the default required status check
+# context. A repository that cannot be read is an error: no default is printed on stdout.
 # Usage: branch-protection-required-contexts.sh <owner>/<repo>
 set -uo pipefail
 
@@ -20,7 +20,7 @@ STDERR_FILE="$(mktemp)"
 trap 'rm -f "$STDERR_FILE"' EXIT
 
 if VALUE="$(gh api "repos/$REPOSITORY/actions/variables/$VARIABLE_NAME" --jq '.value' 2>"$STDERR_FILE")"; then
-  if [ "$VALUE" = "true" ]; then
+  if [ "$VALUE" = "true" ] || [ "$VALUE" = "pending" ]; then
     printf '%s\n' "${REPOSITORY_CI_CONTEXTS[@]}"
   else
     printf '%s\n' "${DEFAULT_CONTEXTS[@]}"
