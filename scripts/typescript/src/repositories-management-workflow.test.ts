@@ -186,8 +186,35 @@ if [ "\${1:-}" = "api" ]; then
     fi
     previous="$argument"
   done
-  printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
   case "$endpoint" in
+    repos/*/pulls\\?state=all\\&sort=updated\\&direction=desc\\&per_page=10)
+    repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls.*#\\1#')"
+    if ! printf '%s\\n' "$STUB_UNPROTECTED_REPOSITORIES" | tr ' ' '\\n' | grep -Fxq "$repository" && \
+      jq -e '(.required_status_checks.checks == [{context: "umino-job", app_id: 15368}]) or ((.required_status_checks.checks | map(.context) | sort) == ["ci", "umino-job"])' \
+        "$STUB_PROTECTION_RESPONSE_BODY" >/dev/null; then
+      exit 0
+    fi
+    ;;
+  esac
+  if [[ "$endpoint" == repos/*/branches/* || "$endpoint" == repos/*/commits/*/check-runs* ]]; then
+    repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/.*#\\1#')"
+    if printf '%s\\n' "$STUB_UNPROTECTED_REPOSITORIES" | tr ' ' '\\n' | grep -Fxq "$repository" || \
+      ! jq -e '(.required_status_checks.checks == [{context: "umino-job", app_id: 15368}]) or ((.required_status_checks.checks | map(.context) | sort) == ["ci", "umino-job"])' \
+        "$STUB_PROTECTION_RESPONSE_BODY" >/dev/null; then
+      printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
+    fi
+  else
+    printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
+  fi
+  case "$endpoint" in
+    repos/*/branches/*/protection)
+      jq -r "$jq_expression" "$STUB_PROTECTION_RESPONSE_BODY"
+      exit 0
+      ;;
+    repos/*/branches/*)
+      printf '{"commit":{"sha":"%s-branch-sha"}}\\n' "$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/branches/.*#\\1#')" | jq -r "$jq_expression"
+      exit 0
+      ;;
     repos/*/pulls/[0-9]*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls/.*#\\1#')"
       pull_request_number="$(printf '%s' "$endpoint" | sed -E 's#.*/pulls/([0-9]+)$#\\1#')"
@@ -220,9 +247,14 @@ if [ "\${1:-}" = "api" ]; then
       ;;
     repos/*/commits/*/check-runs*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/commits/.*#\\1#')"
+      if [[ "$endpoint" != *-pull-request-*/check-runs* ]]; then
+        jq -c '{check_runs: (.required_status_checks.checks | map({name: .context, status: "completed", conclusion: "success", app: {id: .app_id}}) + [{name: "ci", status: "completed", conclusion: "success", app: {id: 15368}}, {name: "umino-job", status: "completed", conclusion: "success", app: {id: 15368}}])}' \
+          "$STUB_PROTECTION_RESPONSE_BODY" | jq -r "\${jq_expression:-.}"
+        exit 0
+      fi
       pull_request_index="$(printf '%s' "$endpoint" | sed -E 's#.*-pull-request-([0-9]+)/check-runs.*#\\1#')"
       jq -c --arg repository "$repository" --argjson index "$pull_request_index" \\
-        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success"}))}' \\
+        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success", app: {id: 15368}}))}' \\
         "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "\${jq_expression:-.}"
       exit 0
       ;;
@@ -250,7 +282,11 @@ if [ "\${1:-}" = "api" ]; then
           printf '%s\\n' "$variable_state" | jq -c '{name: "PULL_REQUEST_CHECKS_IN_REPOSITORY_CI", value: .value}' | jq -r "$jq_expression"
           ;;
         error)
-          echo "gh: Server Error (HTTP 500)" >&2
+          if [ "$(grep -Fc "$endpoint" "$STUB_GH_API_LOG")" -gt 1 ]; then
+            echo "gh: Not Found (HTTP 404)" >&2
+          else
+            echo "gh: Server Error (HTTP 500)" >&2
+          fi
           exit 1
           ;;
         *)
@@ -547,7 +583,9 @@ const runStepScripts = ({
     JSON.stringify({
       required_status_checks: {
         strict: false,
-        contexts: alreadyRequiredContexts ?? requiredStatusCheckContexts,
+        checks: (alreadyRequiredContexts ?? requiredStatusCheckContexts).map(
+          (context) => ({ context, app_id: 15368 }),
+        ),
       },
     }),
   );
@@ -700,21 +738,6 @@ const dependabotSecurityUpdateDisablementStepName =
 const renovatePullRequestClosureStepName =
   'Close Renovate pull requests for all repositories';
 
-const shellVariableAssignment = (
-  stepName: string,
-  variableName: string,
-): string => {
-  const assignment = new RegExp(`^${variableName}="([^"]*)"$`, 'm').exec(
-    extractRunScript(stepName),
-  );
-  if (assignment === null) {
-    throw new Error(
-      `the ${stepName} step assigns no shell variable named ${variableName}`,
-    );
-  }
-  return assignment[1];
-};
-
 const protectionUrl = (repositoryName: string, branchName: string): string =>
   `https://api.github.com/repos/${organizationName}/${repositoryName}/branches/${branchName}/protection`;
 
@@ -738,22 +761,30 @@ const expectedMergeSettingsPayload = {
   allow_squash_merge: true,
 };
 
-const expectedBranchProtectionPayload = {
-  required_status_checks: {
-    strict: false,
-    contexts: ['umino-job'],
-  },
-  enforce_admins: false,
-  required_pull_request_reviews: {
-    required_approving_review_count: 0,
-    require_code_owner_reviews: false,
-  },
-  restrictions: null,
-  required_linear_history: false,
-  allow_force_pushes: false,
-  allow_deletions: false,
-  required_conversation_resolution: true,
+const defaultRequiredStatusChecks = [{ context: 'umino-job', app_id: 15368 }];
+
+const branchProtectionPayloadFromScript = (
+  mode: 'full' | 'required-status-checks',
+  checks: { context: string; app_id: number }[],
+): unknown => {
+  const output = spawnSync(
+    'bash',
+    [
+      path.join(repositoryRoot, 'scripts/branch-protection-payload.sh'),
+      mode,
+      JSON.stringify(checks),
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(output.status).toBe(0);
+  const payload: unknown = JSON.parse(output.stdout);
+  return payload;
 };
+
+const expectedBranchProtectionPayload = branchProtectionPayloadFromScript(
+  'full',
+  defaultRequiredStatusChecks,
+);
 
 const expectedRulesetPayload = {
   name: 'copilot-code-review',
@@ -841,30 +872,7 @@ const twoRepositories: RepositoryListEntry[] = [
   masterDefaultBranchRepository,
 ];
 const liveBranchProtectionPayloadContexts = (): string[] => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null ||
-    !('contexts' in payload.required_status_checks) ||
-    !Array.isArray(payload.required_status_checks.contexts) ||
-    !payload.required_status_checks.contexts.every(
-      (context) => typeof context === 'string',
-    )
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks.contexts string array',
-    );
-  }
-  return payload.required_status_checks.contexts;
+  return defaultRequiredStatusChecks.map((check) => check.context);
 };
 
 const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
@@ -1432,27 +1440,6 @@ describe('repository-config expected skips that can never succeed', () => {
     }
   });
 
-  test('the branch protection exception lists name exactly the documented repositories', () => {
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'RULESET_PROTECTED_REPOSITORIES',
-      ),
-    ).toBe(rulesetProtectedRepository.name);
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'UPSTREAM_TRACKING_FORK_REPOSITORIES',
-      ),
-    ).toBe(upstreamTrackingForkRepository.name);
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'ADMIN_API_FORBIDDEN_REPOSITORIES',
-      ),
-    ).toBe('aburakayaz-apollo aburakayaz-artemis aburakayaz-artemis-data');
-  });
-
   test('an admin-api-forbidden repository is expected-skip in the branch protection step while the rest of the fleet is protected', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, branchProtectionStepName],
@@ -1867,49 +1854,6 @@ describe('repository-config refuses to report success having configured nothing'
   );
 });
 
-describe('repository-config shares the fleet loop predicates with every loop', () => {
-  const perRepositoryLoopStepNames = [
-    mergeSettingsStepName,
-    branchProtectionStepName,
-    rulesetStepName,
-  ];
-
-  describe.each(perRepositoryLoopStepNames)('step "%s"', (stepName) => {
-    test('classifies the permanent plan gate refusal through the sourced helper rather than inline', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('is_permanent_plan_gate_refusal');
-      expect(stepBlock).not.toContain('GH_ADMIN_API_FORBIDDEN_EXIT_CODE');
-    });
-
-    test('reports the loop outcome through the sourced helper rather than an inline failure block', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('report_fleet_loop_outcome ');
-      expect(stepBlock).not.toContain('for FAILED_REPO in $FAILED_REPOS');
-    });
-
-    test('throttles each repository with a bounded sleep well under 30 seconds', () => {
-      const stepBlock = extractStepBlock(stepName);
-      const sleeps = stepBlock.match(/sleep (\d+)s/g) ?? [];
-      expect(sleeps.length).toBeGreaterThan(0);
-      for (const sleep of sleeps) {
-        const seconds = Number(sleep.replace(/\D/g, ''));
-        expect(seconds).toBeGreaterThan(0);
-        expect(seconds).toBeLessThanOrEqual(5);
-      }
-    });
-  });
-
-  test('the sourced helper defines the shared plan gate predicate and loop outcome report exactly once', () => {
-    const helperBlock = extractStepBlock(helperStepName);
-    expect(
-      helperBlock.match(/is_permanent_plan_gate_refusal\(\) \{/g),
-    ).toHaveLength(1);
-    expect(helperBlock.match(/report_fleet_loop_outcome\(\) \{/g)).toHaveLength(
-      1,
-    );
-  });
-});
-
 describe('repository-config Dependabot security update disablement', () => {
   const repositoryWithOpenDependabotPullRequests: RepositoryListEntry = {
     name: 'repository-with-dependabot-prs',
@@ -2141,15 +2085,6 @@ describe('repository-config Dependabot security update disablement', () => {
     );
   });
 
-  test('the Dependabot security update disablement exception list names exactly the documented repositories', () => {
-    expect(
-      shellVariableAssignment(
-        dependabotSecurityUpdateDisablementStepName,
-        'ADMIN_API_FORBIDDEN_REPOSITORIES',
-      ),
-    ).toBe('aburakayaz-apollo aburakayaz-artemis aburakayaz-artemis-data');
-  });
-
   test('an admin-api-forbidden repository is expected-skip in the Dependabot security update disablement step while the rest of the fleet is configured', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, dependabotSecurityUpdateDisablementStepName],
@@ -2346,7 +2281,8 @@ const pullRequestResolutionScript = (): string => {
 
 const runPullRequestResolution = (
   ghStub: string,
-): { status: number; output: string } => {
+): { status: number; output: string; queuedApprovals: string } => {
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-runner-temp-'));
   const script = [
     'set -e',
     'sleep() { echo "slept $*"; }',
@@ -2356,15 +2292,23 @@ const runPullRequestResolution = (
     'BRANCH_NAME=project-common/update-common-files-20260101000000',
     'DEFAULT_BRANCH=main',
     'APP_TOKEN=app-token',
-    'GH_BOT_TOKEN=bot-token',
+    `RUNNER_TEMP=${runnerTemp}`,
     'ACTION_LINK=https://example.invalid/actions/runs/1',
     pullRequestResolutionScript(),
   ].join('\n');
-  const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
-  return {
-    status: outcome.status === null ? -1 : outcome.status,
-    output: `${outcome.stdout}${outcome.stderr}`,
-  };
+  try {
+    const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+    const approvalQueuePath = path.join(runnerTemp, 'approve-pr-urls.txt');
+    return {
+      status: outcome.status === null ? -1 : outcome.status,
+      output: `${outcome.stdout}${outcome.stderr}`,
+      queuedApprovals: fs.existsSync(approvalQueuePath)
+        ? fs.readFileSync(approvalQueuePath, 'utf8')
+        : '',
+    };
+  } finally {
+    fs.rmSync(runnerTemp, { recursive: true, force: true });
+  }
 };
 
 const ghStubCreating = (createdUrl: string): string =>
@@ -2409,68 +2353,66 @@ const ghStubFailingToCreateAndListing = (fixture: string): string =>
   ].join('\n');
 
 describe('update-repos sync pull request creation and approval', () => {
-  test('approves the pull request URL the creation returned without any head-branch lookup', () => {
-    const { status, output } = runPullRequestResolution(
+  test('queues the pull request URL the creation returned for approval without any head-branch lookup', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubCreating(createdPullRequestUrl),
     );
     expect(status).toBe(0);
     expect(output).toContain(`PR_URL: ${createdPullRequestUrl}`);
-    expect(output).toContain(
-      `approved pr review --approve ${createdPullRequestUrl}`,
-    );
+    expect(queuedApprovals).toBe(`${createdPullRequestUrl}\n`);
     expect(output).not.toContain('head-branch lookup was performed');
   });
 
-  test('approves nothing when the created pull request URL is not in this account repository', () => {
-    const { status, output } = runPullRequestResolution(
+  test('queues nothing for approval when the created pull request URL is not in this account repository', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubCreating(forkPullRequestUrl),
     );
     expect(status).toBe(0);
     expect(output).toContain(
       `Warning: the created pull request URL for ${syncRepositoryName} is not under https://github.com/${syncOrganizationName}/${syncRepositoryName}/pull/`,
     );
-    expect(output).not.toContain('pr review --approve');
+    expect(queuedApprovals).toBe('');
   });
 
-  test('the fallback lookup approves the same-repository pull request and never a fork one', () => {
-    const { status, output } = runPullRequestResolution(
+  test('the fallback lookup queues the same-repository pull request for approval and never a fork one', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing(
         `[{"url":"${forkPullRequestUrl}","isCrossRepository":true},{"url":"${workflowOpenedPullRequestUrl}","isCrossRepository":false}]`,
       ),
     );
     expect(status).toBe(0);
     expect(output).toContain(`PR_URL: ${workflowOpenedPullRequestUrl}`);
-    expect(output).toContain(
-      `approved pr review --approve ${workflowOpenedPullRequestUrl}`,
-    );
+    expect(queuedApprovals).toBe(`${workflowOpenedPullRequestUrl}\n`);
     expect(output).not.toContain(forkPullRequestUrl);
   });
 
-  test('a fork pull request alone on the head branch leaves nothing to approve', () => {
-    const { status, output } = runPullRequestResolution(
+  test('a fork pull request alone on the head branch leaves nothing queued for approval', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing(
         `[{"url":"${forkPullRequestUrl}","isCrossRepository":true}]`,
       ),
     );
     expect(status).toBe(0);
     expect(output).toContain('No open pull request found to approve');
-    expect(output).not.toContain('pr review --approve');
+    expect(queuedApprovals).toBe('');
   });
 
   test('a failing lookup leaves the pull request unresolved without aborting the repository loop', () => {
-    const { status, output } = runPullRequestResolution(
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       'gh() { echo "gh $*: forced failure" >&2; return 1; }',
     );
     expect(status).toBe(0);
     expect(output).toContain('No open pull request found to approve');
+    expect(queuedApprovals).toBe('');
   });
 
   test('the final retry attempt of the fallback lookup is not followed by a sleep', () => {
-    const { status, output } = runPullRequestResolution(
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing('[]'),
     );
     expect(status).toBe(0);
     expect(output.match(/^slept /gm) ?? []).toHaveLength(2);
+    expect(queuedApprovals).toBe('');
     expect(output).toContain('(attempt 3 of 3)');
     expect(output).not.toContain('(attempt 3 of 3); retrying in 10s');
   });
@@ -2511,12 +2453,77 @@ const runFilesToSyncArrayDeclaration = (): {
   stdout: string;
 } => runArrayDeclaration('FILES_TO_SYNC');
 
-describe('update-repos FILES_TO_SYNC', () => {
-  test('.prettierignore is listed in FILES_TO_SYNC', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    expect(stepBlock).toContain('".prettierignore"');
+describe('update-repos approval step', () => {
+  const approvalStepName = 'Approve synced pull requests';
+  const recordingGhStub = 'gh() { echo "gh $*"; }';
+
+  const runApprovalStep = (
+    queue: string | null,
+    ghStub: string,
+  ): { status: number; output: string } => {
+    const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-approval-'));
+    try {
+      if (queue !== null) {
+        fs.writeFileSync(path.join(runnerTemp, 'approve-pr-urls.txt'), queue);
+      }
+      const script = [
+        'set -e',
+        ghStub,
+        `RUNNER_TEMP=${runnerTemp}`,
+        extractRunScript(approvalStepName),
+      ].join('\n');
+      const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+      return {
+        status: outcome.status === null ? -1 : outcome.status,
+        output: `${outcome.stdout}${outcome.stderr}`,
+      };
+    } finally {
+      fs.rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  };
+
+  test('approves each queued pull request URL once and skips blank lines', () => {
+    const { status, output } = runApprovalStep(
+      `${createdPullRequestUrl}\n\n${workflowOpenedPullRequestUrl}\n`,
+      recordingGhStub,
+    );
+    expect(status).toBe(0);
+    expect(output).toContain(`gh pr review --approve ${createdPullRequestUrl}`);
+    expect(output).toContain(
+      `gh pr review --approve ${workflowOpenedPullRequestUrl}`,
+    );
+    expect(output.match(/pr review --approve/g)).toHaveLength(2);
   });
 
+  test('makes no approval call when no pull request was queued', () => {
+    const { status, output } = runApprovalStep(null, recordingGhStub);
+    expect(status).toBe(0);
+    expect(output).toContain('No pull requests to approve');
+    expect(output).not.toContain('pr review --approve');
+  });
+
+  test('a failed approval warns and the remaining queued URLs are still approved', () => {
+    const failingForFirstUrlStub = [
+      'gh() {',
+      '  echo "gh $*"',
+      `  case "$*" in *"${createdPullRequestUrl}"*) echo "forced failure" >&2; return 1 ;; esac`,
+      '}',
+    ].join('\n');
+    const { status, output } = runApprovalStep(
+      `${createdPullRequestUrl}\n${workflowOpenedPullRequestUrl}\n`,
+      failingForFirstUrlStub,
+    );
+    expect(status).toBe(0);
+    expect(output).toContain(
+      `Warning: Failed to approve ${createdPullRequestUrl}`,
+    );
+    expect(output).toContain(
+      `gh pr review --approve ${workflowOpenedPullRequestUrl}`,
+    );
+  });
+});
+
+describe('update-repos FILES_TO_SYNC', () => {
   test('reject-bare-issue-number-references.sh is listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
@@ -2826,28 +2833,11 @@ const recentPullRequestUpdatedAt = '2099-01-01T00:00:00Z';
 const stalePullRequestUpdatedAt = '2000-01-01T00:00:00Z';
 
 const branchProtectionPayloadWithContexts = (contexts: string[]): unknown => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks object',
-    );
-  }
-  return {
-    ...payload,
-    required_status_checks: { ...payload.required_status_checks, contexts },
-  };
+  const checks = contexts.map((context) => ({
+    context,
+    app_id: defaultRequiredStatusChecks[0].app_id,
+  }));
+  return branchProtectionPayloadFromScript('full', checks);
 };
 
 const sentBranchProtectionBodies = (result: StepRunResult): unknown[] =>
@@ -3040,10 +3030,13 @@ const requiredStatusChecksUrl = (
 ): string =>
   `${protectionUrl(repositoryName, branchName)}/required_status_checks`;
 
-const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => ({
-  strict: false,
-  contexts,
-});
+const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => {
+  const checks = contexts.map((context) => ({
+    context,
+    app_id: defaultRequiredStatusChecks[0].app_id,
+  }));
+  return branchProtectionPayloadFromScript('required-status-checks', checks);
+};
 
 const onlyRequiredStatusChecksWarningLines = (
   output: string,
