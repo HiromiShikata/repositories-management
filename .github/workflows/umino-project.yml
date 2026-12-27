@@ -395,6 +395,7 @@ jobs:
           COMMITLINT_CONFIG: ${{ steps.commitlint-config.outputs.path }}
           ROOT: ${{ steps.base-revision-export.outputs.root }}
         run: |
+          [ -n "$COMMITLINT_CONFIG" ] || { echo "No commitlint config exists in the base revision" >&2; exit 1; }
           "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-commit-lint.sh
       - name: Download and verify gitleaks binary
         id: gitleaks-download
