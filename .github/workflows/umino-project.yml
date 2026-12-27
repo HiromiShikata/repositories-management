@@ -43,6 +43,10 @@ jobs:
        !(github.event_name == 'issues' &&
          github.event.action == 'opened' &&
          vars.BOARD_AUTO_ADD == 'true' &&
+         github.event.issue.user.type != 'Bot') &&
+       !(github.event.repository.private == false &&
+         github.event.issue.author_association != 'OWNER' &&
+         github.event.issue.author_association != 'COLLABORATOR' &&
          github.event.issue.user.type != 'Bot'))
     runs-on: ubuntu-slim
     permissions:
