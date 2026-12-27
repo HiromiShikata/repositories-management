@@ -2468,6 +2468,7 @@ describe('update-repos sync pull request creation and approval', () => {
     );
     expect(status).toBe(0);
     expect(output).toContain('No open pull request found to approve');
+    expect(queuedApprovals).toBe('');
   });
 
   test('the final retry attempt of the fallback lookup is not followed by a sleep', () => {
@@ -2476,6 +2477,7 @@ describe('update-repos sync pull request creation and approval', () => {
     );
     expect(status).toBe(0);
     expect(output.match(/^slept /gm) ?? []).toHaveLength(2);
+    expect(queuedApprovals).toBe('');
     expect(output).toContain('(attempt 3 of 3)');
     expect(output).not.toContain('(attempt 3 of 3); retrying in 10s');
   });
@@ -2515,6 +2517,76 @@ const runFilesToSyncArrayDeclaration = (): {
   status: number;
   stdout: string;
 } => runArrayDeclaration('FILES_TO_SYNC');
+
+describe('update-repos approval step', () => {
+  const approvalStepName = 'Approve synced pull requests';
+  const recordingGhStub = 'gh() { echo "gh $*"; }';
+
+  const runApprovalStep = (
+    queue: string | null,
+    ghStub: string,
+  ): { status: number; output: string } => {
+    const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-approval-'));
+    try {
+      if (queue !== null) {
+        fs.writeFileSync(path.join(runnerTemp, 'approve-pr-urls.txt'), queue);
+      }
+      const script = [
+        'set -e',
+        ghStub,
+        `RUNNER_TEMP=${runnerTemp}`,
+        extractRunScript(approvalStepName),
+      ].join('\n');
+      const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+      return {
+        status: outcome.status === null ? -1 : outcome.status,
+        output: `${outcome.stdout}${outcome.stderr}`,
+      };
+    } finally {
+      fs.rmSync(runnerTemp, { recursive: true, force: true });
+    }
+  };
+
+  test('approves each queued pull request URL once and skips blank lines', () => {
+    const { status, output } = runApprovalStep(
+      `${createdPullRequestUrl}\n\n${workflowOpenedPullRequestUrl}\n`,
+      recordingGhStub,
+    );
+    expect(status).toBe(0);
+    expect(output).toContain(`gh pr review --approve ${createdPullRequestUrl}`);
+    expect(output).toContain(
+      `gh pr review --approve ${workflowOpenedPullRequestUrl}`,
+    );
+    expect(output.match(/pr review --approve/g)).toHaveLength(2);
+  });
+
+  test('makes no approval call when no pull request was queued', () => {
+    const { status, output } = runApprovalStep(null, recordingGhStub);
+    expect(status).toBe(0);
+    expect(output).toContain('No pull requests to approve');
+    expect(output).not.toContain('pr review --approve');
+  });
+
+  test('a failed approval warns and the remaining queued URLs are still approved', () => {
+    const failingForFirstUrlStub = [
+      'gh() {',
+      '  echo "gh $*"',
+      `  case "$*" in *"${createdPullRequestUrl}"*) echo "forced failure" >&2; return 1 ;; esac`,
+      '}',
+    ].join('\n');
+    const { status, output } = runApprovalStep(
+      `${createdPullRequestUrl}\n${workflowOpenedPullRequestUrl}\n`,
+      failingForFirstUrlStub,
+    );
+    expect(status).toBe(0);
+    expect(output).toContain(
+      `Warning: Failed to approve ${createdPullRequestUrl}`,
+    );
+    expect(output).toContain(
+      `gh pr review --approve ${workflowOpenedPullRequestUrl}`,
+    );
+  });
+});
 
 describe('update-repos FILES_TO_SYNC', () => {
   test('.prettierignore is listed in FILES_TO_SYNC', () => {
