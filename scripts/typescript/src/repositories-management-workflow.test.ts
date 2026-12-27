@@ -2346,7 +2346,8 @@ const pullRequestResolutionScript = (): string => {
 
 const runPullRequestResolution = (
   ghStub: string,
-): { status: number; output: string } => {
+): { status: number; output: string; queuedApprovals: string } => {
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-runner-temp-'));
   const script = [
     'set -e',
     'sleep() { echo "slept $*"; }',
@@ -2356,15 +2357,23 @@ const runPullRequestResolution = (
     'BRANCH_NAME=project-common/update-common-files-20260101000000',
     'DEFAULT_BRANCH=main',
     'APP_TOKEN=app-token',
-    'GH_BOT_TOKEN=bot-token',
+    `RUNNER_TEMP=${runnerTemp}`,
     'ACTION_LINK=https://example.invalid/actions/runs/1',
     pullRequestResolutionScript(),
   ].join('\n');
-  const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
-  return {
-    status: outcome.status === null ? -1 : outcome.status,
-    output: `${outcome.stdout}${outcome.stderr}`,
-  };
+  try {
+    const outcome = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+    const approvalQueuePath = path.join(runnerTemp, 'approve-pr-urls.txt');
+    return {
+      status: outcome.status === null ? -1 : outcome.status,
+      output: `${outcome.stdout}${outcome.stderr}`,
+      queuedApprovals: fs.existsSync(approvalQueuePath)
+        ? fs.readFileSync(approvalQueuePath, 'utf8')
+        : '',
+    };
+  } finally {
+    fs.rmSync(runnerTemp, { recursive: true, force: true });
+  }
 };
 
 const ghStubCreating = (createdUrl: string): string =>
@@ -2409,56 +2418,52 @@ const ghStubFailingToCreateAndListing = (fixture: string): string =>
   ].join('\n');
 
 describe('update-repos sync pull request creation and approval', () => {
-  test('approves the pull request URL the creation returned without any head-branch lookup', () => {
-    const { status, output } = runPullRequestResolution(
+  test('queues the pull request URL the creation returned for approval without any head-branch lookup', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubCreating(createdPullRequestUrl),
     );
     expect(status).toBe(0);
     expect(output).toContain(`PR_URL: ${createdPullRequestUrl}`);
-    expect(output).toContain(
-      `approved pr review --approve ${createdPullRequestUrl}`,
-    );
+    expect(queuedApprovals).toBe(`${createdPullRequestUrl}\n`);
     expect(output).not.toContain('head-branch lookup was performed');
   });
 
-  test('approves nothing when the created pull request URL is not in this account repository', () => {
-    const { status, output } = runPullRequestResolution(
+  test('queues nothing for approval when the created pull request URL is not in this account repository', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubCreating(forkPullRequestUrl),
     );
     expect(status).toBe(0);
     expect(output).toContain(
       `Warning: the created pull request URL for ${syncRepositoryName} is not under https://github.com/${syncOrganizationName}/${syncRepositoryName}/pull/`,
     );
-    expect(output).not.toContain('pr review --approve');
+    expect(queuedApprovals).toBe('');
   });
 
-  test('the fallback lookup approves the same-repository pull request and never a fork one', () => {
-    const { status, output } = runPullRequestResolution(
+  test('the fallback lookup queues the same-repository pull request for approval and never a fork one', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing(
         `[{"url":"${forkPullRequestUrl}","isCrossRepository":true},{"url":"${workflowOpenedPullRequestUrl}","isCrossRepository":false}]`,
       ),
     );
     expect(status).toBe(0);
     expect(output).toContain(`PR_URL: ${workflowOpenedPullRequestUrl}`);
-    expect(output).toContain(
-      `approved pr review --approve ${workflowOpenedPullRequestUrl}`,
-    );
+    expect(queuedApprovals).toBe(`${workflowOpenedPullRequestUrl}\n`);
     expect(output).not.toContain(forkPullRequestUrl);
   });
 
-  test('a fork pull request alone on the head branch leaves nothing to approve', () => {
-    const { status, output } = runPullRequestResolution(
+  test('a fork pull request alone on the head branch leaves nothing queued for approval', () => {
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing(
         `[{"url":"${forkPullRequestUrl}","isCrossRepository":true}]`,
       ),
     );
     expect(status).toBe(0);
     expect(output).toContain('No open pull request found to approve');
-    expect(output).not.toContain('pr review --approve');
+    expect(queuedApprovals).toBe('');
   });
 
   test('a failing lookup leaves the pull request unresolved without aborting the repository loop', () => {
-    const { status, output } = runPullRequestResolution(
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       'gh() { echo "gh $*: forced failure" >&2; return 1; }',
     );
     expect(status).toBe(0);
@@ -2466,7 +2471,7 @@ describe('update-repos sync pull request creation and approval', () => {
   });
 
   test('the final retry attempt of the fallback lookup is not followed by a sleep', () => {
-    const { status, output } = runPullRequestResolution(
+    const { status, output, queuedApprovals } = runPullRequestResolution(
       ghStubFailingToCreateAndListing('[]'),
     );
     expect(status).toBe(0);
