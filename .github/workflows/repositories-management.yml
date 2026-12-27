@@ -121,8 +121,8 @@ jobs:
             ".github/workflows/close-manual-prs.yml"
             )
           for REPO in $REPO_LIST; do
-            if [ "$REPO" = "uminoseisaku-website" ]; then
-              echo "Skipping common file sync for public site repository $REPO"
+            if "$GITHUB_WORKSPACE/scripts/common-file-sync-excluded-repo.sh" "$REPO"; then
+              echo "Skipping common file sync for excluded repository $REPO"
               continue
             fi
             echo "REPO: $REPO"
