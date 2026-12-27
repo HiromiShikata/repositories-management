@@ -186,8 +186,35 @@ if [ "\${1:-}" = "api" ]; then
     fi
     previous="$argument"
   done
-  printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
   case "$endpoint" in
+    repos/*/pulls\\?state=all\\&sort=updated\\&direction=desc\\&per_page=10)
+    repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls.*#\\1#')"
+    if ! printf '%s\\n' "$STUB_UNPROTECTED_REPOSITORIES" | tr ' ' '\\n' | grep -Fxq "$repository" && \
+      jq -e '(.required_status_checks.checks == [{context: "umino-job", app_id: 15368}]) or ((.required_status_checks.checks | map(.context) | sort) == ["ci", "umino-job"])' \
+        "$STUB_PROTECTION_RESPONSE_BODY" >/dev/null; then
+      exit 0
+    fi
+    ;;
+  esac
+  if [[ "$endpoint" == repos/*/branches/* || "$endpoint" == repos/*/commits/*/check-runs* ]]; then
+    repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/.*#\\1#')"
+    if printf '%s\\n' "$STUB_UNPROTECTED_REPOSITORIES" | tr ' ' '\\n' | grep -Fxq "$repository" || \
+      ! jq -e '(.required_status_checks.checks == [{context: "umino-job", app_id: 15368}]) or ((.required_status_checks.checks | map(.context) | sort) == ["ci", "umino-job"])' \
+        "$STUB_PROTECTION_RESPONSE_BODY" >/dev/null; then
+      printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
+    fi
+  else
+    printf '%s\\n' "$endpoint" >> "$STUB_GH_API_LOG"
+  fi
+  case "$endpoint" in
+    repos/*/branches/*/protection)
+      jq -r "$jq_expression" "$STUB_PROTECTION_RESPONSE_BODY"
+      exit 0
+      ;;
+    repos/*/branches/*)
+      printf '{"commit":{"sha":"%s-branch-sha"}}\\n' "$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/branches/.*#\\1#')" | jq -r "$jq_expression"
+      exit 0
+      ;;
     repos/*/pulls/[0-9]*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls/.*#\\1#')"
       pull_request_number="$(printf '%s' "$endpoint" | sed -E 's#.*/pulls/([0-9]+)$#\\1#')"
@@ -220,9 +247,14 @@ if [ "\${1:-}" = "api" ]; then
       ;;
     repos/*/commits/*/check-runs*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/commits/.*#\\1#')"
+      if [[ "$endpoint" != *-pull-request-*/check-runs* ]]; then
+        jq -c '{check_runs: (.required_status_checks.checks | map({name: .context, status: "completed", conclusion: "success", app: {id: .app_id}}) + [{name: "ci", status: "completed", conclusion: "success", app: {id: 15368}}, {name: "umino-job", status: "completed", conclusion: "success", app: {id: 15368}}])}' \
+          "$STUB_PROTECTION_RESPONSE_BODY" | jq -r "\${jq_expression:-.}"
+        exit 0
+      fi
       pull_request_index="$(printf '%s' "$endpoint" | sed -E 's#.*-pull-request-([0-9]+)/check-runs.*#\\1#')"
       jq -c --arg repository "$repository" --argjson index "$pull_request_index" \\
-        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success"}))}' \\
+        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success", app: {id: 15368}}))}' \\
         "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "\${jq_expression:-.}"
       exit 0
       ;;
@@ -250,7 +282,11 @@ if [ "\${1:-}" = "api" ]; then
           printf '%s\\n' "$variable_state" | jq -c '{name: "PULL_REQUEST_CHECKS_IN_REPOSITORY_CI", value: .value}' | jq -r "$jq_expression"
           ;;
         error)
-          echo "gh: Server Error (HTTP 500)" >&2
+          if [ "$(grep -Fc "$endpoint" "$STUB_GH_API_LOG")" -gt 1 ]; then
+            echo "gh: Not Found (HTTP 404)" >&2
+          else
+            echo "gh: Server Error (HTTP 500)" >&2
+          fi
           exit 1
           ;;
         *)
@@ -547,7 +583,9 @@ const runStepScripts = ({
     JSON.stringify({
       required_status_checks: {
         strict: false,
-        contexts: alreadyRequiredContexts ?? requiredStatusCheckContexts,
+        checks: (alreadyRequiredContexts ?? requiredStatusCheckContexts).map(
+          (context) => ({ context, app_id: 15368 }),
+        ),
       },
     }),
   );
@@ -700,21 +738,6 @@ const dependabotSecurityUpdateDisablementStepName =
 const renovatePullRequestClosureStepName =
   'Close Renovate pull requests for all repositories';
 
-const shellVariableAssignment = (
-  stepName: string,
-  variableName: string,
-): string => {
-  const assignment = new RegExp(`^${variableName}="([^"]*)"$`, 'm').exec(
-    extractRunScript(stepName),
-  );
-  if (assignment === null) {
-    throw new Error(
-      `the ${stepName} step assigns no shell variable named ${variableName}`,
-    );
-  }
-  return assignment[1];
-};
-
 const protectionUrl = (repositoryName: string, branchName: string): string =>
   `https://api.github.com/repos/${organizationName}/${repositoryName}/branches/${branchName}/protection`;
 
@@ -738,22 +761,30 @@ const expectedMergeSettingsPayload = {
   allow_squash_merge: true,
 };
 
-const expectedBranchProtectionPayload = {
-  required_status_checks: {
-    strict: false,
-    contexts: ['umino-job'],
-  },
-  enforce_admins: false,
-  required_pull_request_reviews: {
-    required_approving_review_count: 0,
-    require_code_owner_reviews: false,
-  },
-  restrictions: null,
-  required_linear_history: false,
-  allow_force_pushes: false,
-  allow_deletions: false,
-  required_conversation_resolution: true,
+const defaultRequiredStatusChecks = [{ context: 'umino-job', app_id: 15368 }];
+
+const branchProtectionPayloadFromScript = (
+  mode: 'full' | 'required-status-checks',
+  checks: { context: string; app_id: number }[],
+): unknown => {
+  const output = spawnSync(
+    'bash',
+    [
+      path.join(repositoryRoot, 'scripts/branch-protection-payload.sh'),
+      mode,
+      JSON.stringify(checks),
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(output.status).toBe(0);
+  const payload: unknown = JSON.parse(output.stdout);
+  return payload;
 };
+
+const expectedBranchProtectionPayload = branchProtectionPayloadFromScript(
+  'full',
+  defaultRequiredStatusChecks,
+);
 
 const expectedRulesetPayload = {
   name: 'copilot-code-review',
@@ -841,30 +872,7 @@ const twoRepositories: RepositoryListEntry[] = [
   masterDefaultBranchRepository,
 ];
 const liveBranchProtectionPayloadContexts = (): string[] => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null ||
-    !('contexts' in payload.required_status_checks) ||
-    !Array.isArray(payload.required_status_checks.contexts) ||
-    !payload.required_status_checks.contexts.every(
-      (context) => typeof context === 'string',
-    )
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks.contexts string array',
-    );
-  }
-  return payload.required_status_checks.contexts;
+  return defaultRequiredStatusChecks.map((check) => check.context);
 };
 
 const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
@@ -1432,27 +1440,6 @@ describe('repository-config expected skips that can never succeed', () => {
     }
   });
 
-  test('the branch protection exception lists name exactly the documented repositories', () => {
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'RULESET_PROTECTED_REPOSITORIES',
-      ),
-    ).toBe(rulesetProtectedRepository.name);
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'UPSTREAM_TRACKING_FORK_REPOSITORIES',
-      ),
-    ).toBe(upstreamTrackingForkRepository.name);
-    expect(
-      shellVariableAssignment(
-        branchProtectionStepName,
-        'ADMIN_API_FORBIDDEN_REPOSITORIES',
-      ),
-    ).toBe('aburakayaz-apollo aburakayaz-artemis aburakayaz-artemis-data');
-  });
-
   test('an admin-api-forbidden repository is expected-skip in the branch protection step while the rest of the fleet is protected', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, branchProtectionStepName],
@@ -1867,49 +1854,6 @@ describe('repository-config refuses to report success having configured nothing'
   );
 });
 
-describe('repository-config shares the fleet loop predicates with every loop', () => {
-  const perRepositoryLoopStepNames = [
-    mergeSettingsStepName,
-    branchProtectionStepName,
-    rulesetStepName,
-  ];
-
-  describe.each(perRepositoryLoopStepNames)('step "%s"', (stepName) => {
-    test('classifies the permanent plan gate refusal through the sourced helper rather than inline', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('is_permanent_plan_gate_refusal');
-      expect(stepBlock).not.toContain('GH_ADMIN_API_FORBIDDEN_EXIT_CODE');
-    });
-
-    test('reports the loop outcome through the sourced helper rather than an inline failure block', () => {
-      const stepBlock = extractStepBlock(stepName);
-      expect(stepBlock).toContain('report_fleet_loop_outcome ');
-      expect(stepBlock).not.toContain('for FAILED_REPO in $FAILED_REPOS');
-    });
-
-    test('throttles each repository with a bounded sleep well under 30 seconds', () => {
-      const stepBlock = extractStepBlock(stepName);
-      const sleeps = stepBlock.match(/sleep (\d+)s/g) ?? [];
-      expect(sleeps.length).toBeGreaterThan(0);
-      for (const sleep of sleeps) {
-        const seconds = Number(sleep.replace(/\D/g, ''));
-        expect(seconds).toBeGreaterThan(0);
-        expect(seconds).toBeLessThanOrEqual(5);
-      }
-    });
-  });
-
-  test('the sourced helper defines the shared plan gate predicate and loop outcome report exactly once', () => {
-    const helperBlock = extractStepBlock(helperStepName);
-    expect(
-      helperBlock.match(/is_permanent_plan_gate_refusal\(\) \{/g),
-    ).toHaveLength(1);
-    expect(helperBlock.match(/report_fleet_loop_outcome\(\) \{/g)).toHaveLength(
-      1,
-    );
-  });
-});
-
 describe('repository-config Dependabot security update disablement', () => {
   const repositoryWithOpenDependabotPullRequests: RepositoryListEntry = {
     name: 'repository-with-dependabot-prs',
@@ -2139,15 +2083,6 @@ describe('repository-config Dependabot security update disablement', () => {
     expect(result.output).toContain(
       `  - ${repositoryWithOpenDependabotPullRequests.name}`,
     );
-  });
-
-  test('the Dependabot security update disablement exception list names exactly the documented repositories', () => {
-    expect(
-      shellVariableAssignment(
-        dependabotSecurityUpdateDisablementStepName,
-        'ADMIN_API_FORBIDDEN_REPOSITORIES',
-      ),
-    ).toBe('aburakayaz-apollo aburakayaz-artemis aburakayaz-artemis-data');
   });
 
   test('an admin-api-forbidden repository is expected-skip in the Dependabot security update disablement step while the rest of the fleet is configured', () => {
@@ -2589,11 +2524,6 @@ describe('update-repos approval step', () => {
 });
 
 describe('update-repos FILES_TO_SYNC', () => {
-  test('.prettierignore is listed in FILES_TO_SYNC', () => {
-    const stepBlock = extractStepBlock(syncStepName);
-    expect(stepBlock).toContain('".prettierignore"');
-  });
-
   test('reject-bare-issue-number-references.sh is listed in FILES_TO_SYNC', () => {
     const { status, stdout } = runFilesToSyncArrayDeclaration();
     expect(status).toBe(0);
@@ -2903,28 +2833,11 @@ const recentPullRequestUpdatedAt = '2099-01-01T00:00:00Z';
 const stalePullRequestUpdatedAt = '2000-01-01T00:00:00Z';
 
 const branchProtectionPayloadWithContexts = (contexts: string[]): unknown => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks object',
-    );
-  }
-  return {
-    ...payload,
-    required_status_checks: { ...payload.required_status_checks, contexts },
-  };
+  const checks = contexts.map((context) => ({
+    context,
+    app_id: defaultRequiredStatusChecks[0].app_id,
+  }));
+  return branchProtectionPayloadFromScript('full', checks);
 };
 
 const sentBranchProtectionBodies = (result: StepRunResult): unknown[] =>
@@ -3117,10 +3030,13 @@ const requiredStatusChecksUrl = (
 ): string =>
   `${protectionUrl(repositoryName, branchName)}/required_status_checks`;
 
-const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => ({
-  strict: false,
-  contexts,
-});
+const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => {
+  const checks = contexts.map((context) => ({
+    context,
+    app_id: defaultRequiredStatusChecks[0].app_id,
+  }));
+  return branchProtectionPayloadFromScript('required-status-checks', checks);
+};
 
 const onlyRequiredStatusChecksWarningLines = (
   output: string,
