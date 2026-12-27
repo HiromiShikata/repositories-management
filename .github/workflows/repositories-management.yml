@@ -121,6 +121,10 @@ jobs:
             ".github/workflows/close-manual-prs.yml"
             )
           for REPO in $REPO_LIST; do
+            if [ "$REPO" = "uminoseisaku-website" ]; then
+              echo "Skipping common file sync for public site repository $REPO"
+              continue
+            fi
             echo "REPO: $REPO"
             GH_TOKEN="$APP_TOKEN" "$GITHUB_WORKSPACE/scripts/common-file-sync-pull-request-cleanup.sh" "$ORG_NAME" "$REPO" || echo "Warning: cleanup of previous common file pull requests and branches did not fully complete for $REPO"
 
