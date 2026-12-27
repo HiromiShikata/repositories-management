@@ -57,8 +57,6 @@ jobs:
     needs: distribution-gate
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
-    env:
-      GH_BOT_TOKEN: ${{ secrets.GH_TOKEN }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -187,7 +185,7 @@ jobs:
               echo "PR_URL: $PR_URL"
               PR_NUMBER=$(echo "$PR_URL" | grep -oE '[0-9]+$')
               GH_TOKEN=$APP_TOKEN gh api --method POST repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER/requested_reviewers --field 'reviewers[]=copilot-pull-request-reviewer[bot]' || echo "Warning: Failed to request Copilot review for $REPO/$PR_NUMBER (non-fatal)"
-              GH_TOKEN=$GH_BOT_TOKEN gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
+              echo "$PR_URL" >> "$RUNNER_TEMP/approve-pr-urls.txt"
             else
               echo "Warning: No open pull request found to approve for $REPO head $BRANCH_NAME"
             fi
@@ -195,6 +193,19 @@ jobs:
             rm -rf $REPO
             sleep 10s
           done
+      - name: Approve synced pull requests
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/approve-pr-urls.txt" ]; then
+            echo "No pull requests to approve"
+            exit 0
+          fi
+          while read -r PR_URL; do
+            [ -n "$PR_URL" ] || continue
+            gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
+          done < "$RUNNER_TEMP/approve-pr-urls.txt"
 
   dependency-pull-request-approval:
     needs: [distribution-gate, update-repos]
@@ -286,10 +297,6 @@ jobs:
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
-    env:
-      HS_BOT_GH_AP_APP_ID: ${{ secrets.HS_BOT_GH_AP_APP_ID }}
-      HS_BOT_GH_AP_CLIENT_ID: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
-      HS_BOT_GH_AP_PRIVATE_KEY: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -308,6 +315,9 @@ jobs:
           gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Upsert hs-bot-gh-ap App credentials to all non-archived repos
         env:
+          HS_BOT_GH_AP_APP_ID: ${{ secrets.HS_BOT_GH_AP_APP_ID }}
+          HS_BOT_GH_AP_CLIENT_ID: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
+          HS_BOT_GH_AP_PRIVATE_KEY: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
           GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
