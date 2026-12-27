@@ -218,11 +218,20 @@ if [ "\${1:-}" = "api" ]; then
       esac
       exit 0
       ;;
+    repos/*/branches/*)
+      repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/branches/.*#\\1#')"
+      echo "\${repository}-branch-head"
+      exit 0
+      ;;
     repos/*/commits/*/check-runs*)
+      case "$endpoint" in
+        *-pull-request-*) ;;
+        *) echo '{"check_runs": []}'; exit 0 ;;
+      esac
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/commits/.*#\\1#')"
       pull_request_index="$(printf '%s' "$endpoint" | sed -E 's#.*-pull-request-([0-9]+)/check-runs.*#\\1#')"
       jq -c --arg repository "$repository" --argjson index "$pull_request_index" \\
-        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success"}))}' \\
+        '{check_runs: (((.[$repository] // [])[$index]) // [] | map({name: ., status: "completed", conclusion: "success", app: {id: 15368}}))}' \\
         "$STUB_OPEN_PULL_REQUEST_CHECK_RUNS_JSON" | jq -r "\${jq_expression:-.}"
       exit 0
       ;;
@@ -840,34 +849,21 @@ const twoRepositories: RepositoryListEntry[] = [
   mainDefaultBranchRepository,
   masterDefaultBranchRepository,
 ];
-const liveBranchProtectionPayloadContexts = (): string[] => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
+const executeBranchProtectionPayload = (checksJson: string): unknown => {
+  const outcome = spawnSync(
+    path.join(repositoryRoot, 'scripts/branch-protection-payload.sh'),
+    ['full', checksJson],
+    { encoding: 'utf8' },
+  );
+  if (outcome.status !== 0) {
     throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
+      `branch-protection-payload.sh failed: ${outcome.stderr}${outcome.stdout}`,
     );
   }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null ||
-    !('contexts' in payload.required_status_checks) ||
-    !Array.isArray(payload.required_status_checks.contexts) ||
-    !payload.required_status_checks.contexts.every(
-      (context) => typeof context === 'string',
-    )
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks.contexts string array',
-    );
-  }
-  return payload.required_status_checks.contexts;
+  return JSON.parse(outcome.stdout);
 };
 
-const requiredStatusCheckContexts = liveBranchProtectionPayloadContexts();
+const requiredStatusCheckContexts = ['umino-job'];
 
 describe('repository-config admin API credential', () => {
   test('merge settings requests authenticate with the App token', () => {
@@ -2826,28 +2822,10 @@ const recentPullRequestUpdatedAt = '2099-01-01T00:00:00Z';
 const stalePullRequestUpdatedAt = '2000-01-01T00:00:00Z';
 
 const branchProtectionPayloadWithContexts = (contexts: string[]): unknown => {
-  const match = /BRANCH_PROTECTION_PAYLOAD='([^']*)'/.exec(workflowContent);
-  if (match === null) {
-    throw new Error(
-      'the workflow declares no BRANCH_PROTECTION_PAYLOAD assignment',
-    );
-  }
-  const payload: unknown = JSON.parse(match[1]);
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('required_status_checks' in payload) ||
-    typeof payload.required_status_checks !== 'object' ||
-    payload.required_status_checks === null
-  ) {
-    throw new Error(
-      'BRANCH_PROTECTION_PAYLOAD declares no required_status_checks object',
-    );
-  }
-  return {
-    ...payload,
-    required_status_checks: { ...payload.required_status_checks, contexts },
-  };
+  const checksJson = JSON.stringify(
+    contexts.map((context) => ({ context, app_id: 15368 })),
+  );
+  return executeBranchProtectionPayload(checksJson);
 };
 
 const sentBranchProtectionBodies = (result: StepRunResult): unknown[] =>
