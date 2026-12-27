@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Exits 0 when the named repository must not receive the common file sync, 1 otherwise.
+# Exit status: 0 when the named repository must not receive the common file sync,
+# 1 when it is not excluded, 2 when the repository name is missing.
 set -euo pipefail
 
-repository_name="${1:?repository name is required}"
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "usage: common-file-sync-excluded-repo.sh <repository-name>" >&2
+  exit 2
+fi
 
-case "$repository_name" in
+case "$1" in
   uminoseisaku-website)
     exit 0
     ;;

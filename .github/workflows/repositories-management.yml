@@ -121,9 +121,15 @@ jobs:
             ".github/workflows/close-manual-prs.yml"
             )
           for REPO in $REPO_LIST; do
-            if "$GITHUB_WORKSPACE/scripts/common-file-sync-excluded-repo.sh" "$REPO"; then
+            EXCLUSION_STATUS=0
+            "$GITHUB_WORKSPACE/scripts/common-file-sync-excluded-repo.sh" "$REPO" || EXCLUSION_STATUS=$?
+            if [ "$EXCLUSION_STATUS" -eq 0 ]; then
               echo "Skipping common file sync for excluded repository $REPO"
               continue
+            fi
+            if [ "$EXCLUSION_STATUS" -ne 1 ]; then
+              echo "::error::exclusion check for $REPO failed with status $EXCLUSION_STATUS; not syncing"
+              exit 1
             fi
             echo "REPO: $REPO"
             GH_TOKEN="$APP_TOKEN" "$GITHUB_WORKSPACE/scripts/common-file-sync-pull-request-cleanup.sh" "$ORG_NAME" "$REPO" || echo "Warning: cleanup of previous common file pull requests and branches did not fully complete for $REPO"
