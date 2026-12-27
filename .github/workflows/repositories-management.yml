@@ -90,7 +90,7 @@ jobs:
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
             ".github/workflows/pull-request-title-recheck.yml"
-            ".github/workflows/configs/commitlint.config.cjs"
+            ".github/workflows/configs/commitlint.config.mjs"
             "scripts/reject-bare-issue-number-references.sh"
             "scripts/check-pull-request-linked-issues-runner.sh"
             "scripts/ensure-repositories-management-scripts-typescript.sh"
@@ -121,6 +121,7 @@ jobs:
             "scripts/enable-auto-merge-error-handler.test.ts"
             "scripts/get-pr-node-id-with-retry.sh"
             ".github/workflows/close-manual-prs.yml"
+            ".github/workflows/configs/commitlint.config.cjs"
             )
           for REPO in $REPO_LIST; do
             echo "REPO: $REPO"
