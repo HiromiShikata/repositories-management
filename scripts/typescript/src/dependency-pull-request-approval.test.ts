@@ -125,9 +125,10 @@ const ghStubLines: string[] = [
   '    *) echo "unexpected gh api call: $endpoint" >&2; exit 1 ;;',
   '  esac',
   '  if [ -n "$jq_expression" ]; then printf "%s" "$raw" | jq -r "$jq_expression"; else printf "%s" "$raw"; fi',
+  '  exit $?',
   'fi',
   'if [ "${1:-}" = "pr" ]; then',
-  '  url="${3:-}"',
+  '  url="${!#}"',
   '  echo "START $EPOCHREALTIME $who $*" >> "$STUB_LOG"',
   '  sleep "${STUB_WRITE_LATENCY:-0}"',
   '  status=0',
@@ -247,14 +248,19 @@ describe('dependency pull request approval script', () => {
       ]);
 
       expect(result.status).toBe(0);
-      expect(writeCalls(result.log)).toEqual([
-        `owner pr review ${pullRequestUrl('repository-a', 1)} --approve`,
-        `owner pr merge ${pullRequestUrl('repository-a', 1)} --auto --squash`,
-        `owner pr review ${pullRequestUrl('repository-a', 2)} --approve`,
-        `owner pr merge ${pullRequestUrl('repository-a', 2)} --auto --squash`,
-        `owner pr review ${pullRequestUrl('repository-b', 3)} --approve`,
-        `owner pr merge ${pullRequestUrl('repository-b', 3)} --auto --squash`,
-      ]);
+      // Writes of different pull requests run in parallel, so compare as a set.
+      expect([...writeCalls(result.log)].sort()).toEqual(
+        [
+          pullRequestUrl('repository-a', 1),
+          pullRequestUrl('repository-a', 2),
+          pullRequestUrl('repository-b', 3),
+        ]
+          .flatMap((url) => [
+            `owner pr review --approve ${url}`,
+            `owner pr merge --auto --squash ${url}`,
+          ])
+          .sort(),
+      );
       expect(
         result.log.filter((line) => line.startsWith('CALL app api repos/')),
       ).not.toContainEqual(
@@ -280,9 +286,9 @@ describe('dependency pull request approval script', () => {
 
       expect(result.status).toBe(0);
       expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
-        `owner pr review ${refusedUrl} --approve`,
-        `owner pr merge ${refusedUrl} --auto --squash`,
-        `owner pr merge ${refusedUrl} --squash`,
+        `owner pr review --approve ${refusedUrl}`,
+        `owner pr merge --auto --squash ${refusedUrl}`,
+        `owner pr merge --squash ${refusedUrl}`,
       ]);
       expect(
         ownerCallsFor(result.log, pullRequestUrl('repository-a', 1)),
@@ -370,8 +376,8 @@ describe('dependency pull request approval script', () => {
         `Warning: Failed to list open pull requests for ${organizationName}/repository-a`,
       );
       expect(writeCalls(result.log)).toEqual([
-        `owner pr review ${pullRequestUrl('repository-b', 2)} --approve`,
-        `owner pr merge ${pullRequestUrl('repository-b', 2)} --auto --squash`,
+        `owner pr review --approve ${pullRequestUrl('repository-b', 2)}`,
+        `owner pr merge --auto --squash ${pullRequestUrl('repository-b', 2)}`,
       ]);
     },
     jestTimeoutMilliseconds,
