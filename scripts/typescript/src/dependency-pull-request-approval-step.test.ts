@@ -274,14 +274,14 @@ describe('repositories-management dependency pull request approval step', () => 
   test('enables auto merge on every pull request it approves', () => {
     const result = runStep(repositories, openPullRequests);
     expect(result.log).toContain(
-      `pr merge --auto --squash ${pullRequestUrl('active-repository', 16)}`,
+      `pr merge --auto --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
     );
   });
 
   test('merges directly when enabling auto merge is refused', () => {
     const refusedUrl = pullRequestUrl('active-repository', 16);
     const result = runStep(repositories, openPullRequests, [refusedUrl]);
-    expect(result.log).toContain(`pr merge --squash ${refusedUrl}`);
+    expect(result.log).toContain(`pr merge --squash --match-head-commit active-repository-pull-request-16 ${refusedUrl}`);
   });
 
   test('leaves a pull request whose latest check failed untouched', () => {
@@ -338,7 +338,7 @@ describe('repositories-management dependency pull request approval step', () => 
       `pr review --approve ${pullRequestUrl('active-repository', 16)}`,
     );
     expect(result.log).toContain(
-      `pr merge --auto --squash ${pullRequestUrl('active-repository', 16)}`,
+      `pr merge --auto --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
     );
   });
 
@@ -395,7 +395,7 @@ describe('repositories-management dependency pull request approval step', () => 
       `pr review --approve ${pullRequestUrl('active-repository', 32)}`,
     );
     expect(result.log).toContain(
-      `pr merge --auto --squash ${pullRequestUrl('active-repository', 32)}`,
+      `pr merge --auto --squash --match-head-commit active-repository-pull-request-32 ${pullRequestUrl('active-repository', 32)}`,
     );
   });
 

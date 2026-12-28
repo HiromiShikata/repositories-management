@@ -53,9 +53,9 @@ approve_and_merge() {
     failed=1
   }
   write_gate
-  if ! GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash "$url"; then
+  if ! GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash --match-head-commit "$head_sha" "$url"; then
     write_gate
-    GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash "$url" || {
+    GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash --match-head-commit "$head_sha" "$url" || {
       echo "Warning: Failed to merge $url"
       failed=1
     }

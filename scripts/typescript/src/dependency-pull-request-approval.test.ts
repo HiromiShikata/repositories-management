@@ -47,6 +47,9 @@ const successfulCheckRuns: CheckRunEntry[] = [
 const pullRequestUrl = (repository: string, number: number): string =>
   `https://github.com/${organizationName}/${repository}/pull/${number}`;
 
+const headShaOf = (url: string): string =>
+  url.slice(`https://github.com/${organizationName}/`.length).replace("/pull/", "-sha-");
+
 const buildFixture = (
   repositories: RepositoryInput[],
 ): {
@@ -270,7 +273,7 @@ describe('dependency pull request approval script', () => {
         ]
           .flatMap((url) => [
             `owner pr review --approve ${url}`,
-            `owner pr merge --auto --squash ${url}`,
+            `owner pr merge --auto --squash --match-head-commit ${headShaOf(url)} ${url}`,
           ])
           .sort(),
       );
@@ -310,8 +313,8 @@ describe('dependency pull request approval script', () => {
       expect(result.status).toBe(0);
       expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
         `owner pr review --approve ${refusedUrl}`,
-        `owner pr merge --auto --squash ${refusedUrl}`,
-        `owner pr merge --squash ${refusedUrl}`,
+        `owner pr merge --auto --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
+        `owner pr merge --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
       ]);
       expect(
         ownerCallsFor(result.log, pullRequestUrl('repository-a', 1)),
@@ -400,7 +403,7 @@ describe('dependency pull request approval script', () => {
       );
       expect(writeCalls(result.log)).toEqual([
         `owner pr review --approve ${pullRequestUrl('repository-b', 2)}`,
-        `owner pr merge --auto --squash ${pullRequestUrl('repository-b', 2)}`,
+        `owner pr merge --auto --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-b', 2))} ${pullRequestUrl('repository-b', 2)}`,
       ]);
     },
     jestTimeoutMilliseconds,
@@ -424,13 +427,13 @@ describe('dependency pull request approval script', () => {
       expect(result.output).toContain(`Warning: Failed to approve ${refusedUrl}`);
       expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
         `owner pr review --approve ${refusedUrl}`,
-        `owner pr merge --auto --squash ${refusedUrl}`,
+        `owner pr merge --auto --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
       ]);
       expect(
         ownerCallsFor(result.log, pullRequestUrl('repository-a', 2)),
       ).toEqual([
         `owner pr review --approve ${pullRequestUrl('repository-a', 2)}`,
-        `owner pr merge --auto --squash ${pullRequestUrl('repository-a', 2)}`,
+        `owner pr merge --auto --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-a', 2))} ${pullRequestUrl('repository-a', 2)}`,
       ]);
     },
     jestTimeoutMilliseconds,
@@ -455,6 +458,7 @@ describe('dependency pull request approval script', () => {
       expect(result.status).toBe(0);
       expect(completedWriteCalls(result.log)).toHaveLength(150);
       expect(result.durationSeconds).toBeGreaterThanOrEqual(149 * interval);
+      expect(result.durationSeconds).toBeLessThanOrEqual(149 * interval + 10);
     },
     jestTimeoutMilliseconds,
   );
