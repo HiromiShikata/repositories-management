@@ -97,18 +97,14 @@ if [ "\${1:-}" = "api" ]; then
   esac
 fi
 if [ "\${1:-}" = "pr" ]; then
-  for refused in $STUB_AUTO_MERGE_REFUSED_URLS; do
-    for argument in "$@"; do
-      if [ "$argument" = "--auto" ]; then
-        for candidate in "$@"; do
-          if [ "$candidate" = "$refused" ]; then
-            echo "failed to enable auto merge: Pull request is in clean status" >&2
-            exit 1
-          fi
-        done
+  if [ "\${2:-}" = "merge" ]; then
+    for refused in $STUB_MERGE_REFUSED_URLS; do
+      if [ "$refused" = "\${!#}" ]; then
+        echo "failed to merge pull request" >&2
+        exit 1
       fi
     done
-  done
+  fi
   exit 0
 fi
 echo "unexpected gh invocation: $*" >&2
@@ -125,7 +121,7 @@ const successfulCheckRuns: CheckRunEntry[] = [
 const runStep = (
   repositories: RepositoryListEntry[],
   openPullRequests: Record<string, PullRequestEntry[]>,
-  autoMergeRefusedUrls: string[] = [],
+  mergeRefusedUrls: string[] = [],
 ): StepRunResult => {
   const workingDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'dependency-pull-request-approval-'),
@@ -155,7 +151,7 @@ const runStep = (
       STUB_REPOSITORY_LIST_JSON: repositoryListPath,
       STUB_OPEN_PULL_REQUESTS_JSON: openPullRequestsPath,
       STUB_ORGANIZATION_NAME: organizationName,
-      STUB_AUTO_MERGE_REFUSED_URLS: autoMergeRefusedUrls.join(' '),
+      STUB_MERGE_REFUSED_URLS: mergeRefusedUrls.join(' '),
       GITHUB_WORKSPACE: repositoryRoot,
     },
   });
@@ -271,17 +267,25 @@ describe('repositories-management dependency pull request approval step', () => 
     ).toBe(0);
   });
 
-  test('enables auto merge on every pull request it approves', () => {
+  test('merges every approved pull request with the head match and without auto merge', () => {
     const result = runStep(repositories, openPullRequests);
-    expect(result.log).toContain(
+    expect(result.log).not.toContain(
       `pr merge --auto --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
+    );
+    expect(result.log).toContain(
+      `pr merge --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
     );
   });
 
-  test('merges directly when enabling auto merge is refused', () => {
+  test('reports a merge failure without retrying with auto merge', () => {
     const refusedUrl = pullRequestUrl('active-repository', 16);
     const result = runStep(repositories, openPullRequests, [refusedUrl]);
-    expect(result.log).toContain(`pr merge --squash --match-head-commit active-repository-pull-request-16 ${refusedUrl}`);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('failed to merge pull request');
+    expect(result.log.filter((line) => line.includes(refusedUrl))).toEqual([
+      `pr review --approve ${refusedUrl}`,
+      `pr merge --squash --match-head-commit active-repository-pull-request-16 ${refusedUrl}`,
+    ]);
   });
 
   test('leaves a pull request whose latest check failed untouched', () => {
@@ -338,7 +342,7 @@ describe('repositories-management dependency pull request approval step', () => 
       `pr review --approve ${pullRequestUrl('active-repository', 16)}`,
     );
     expect(result.log).toContain(
-      `pr merge --auto --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
+      `pr merge --squash --match-head-commit active-repository-pull-request-16 ${pullRequestUrl('active-repository', 16)}`,
     );
   });
 
@@ -395,7 +399,7 @@ describe('repositories-management dependency pull request approval step', () => 
       `pr review --approve ${pullRequestUrl('active-repository', 32)}`,
     );
     expect(result.log).toContain(
-      `pr merge --auto --squash --match-head-commit active-repository-pull-request-32 ${pullRequestUrl('active-repository', 32)}`,
+      `pr merge --squash --match-head-commit active-repository-pull-request-32 ${pullRequestUrl('active-repository', 32)}`,
     );
   });
 

@@ -48,7 +48,9 @@ const pullRequestUrl = (repository: string, number: number): string =>
   `https://github.com/${organizationName}/${repository}/pull/${number}`;
 
 const headShaOf = (url: string): string =>
-  url.slice(`https://github.com/${organizationName}/`.length).replace("/pull/", "-sha-");
+  url
+    .slice(`https://github.com/${organizationName}/`.length)
+    .replace('/pull/', '-sha-');
 
 const buildFixture = (
   repositories: RepositoryInput[],
@@ -74,8 +76,7 @@ const buildFixture = (
           html_url: pullRequestUrl(repository.name, pullRequest.number),
           user: { login: pullRequest.login ?? botLogin },
           head: {
-            ref:
-              pullRequest.headRef ?? `${headRefPrefix}20260101000000`,
+            ref: pullRequest.headRef ?? `${headRefPrefix}20260101000000`,
             sha,
             repo: {
               full_name:
@@ -155,6 +156,11 @@ const ghStubLines: string[] = [
   '      if [ "$refused" = "$url" ]; then status=1; fi',
   '    done',
   '  fi',
+  '  if [ "${2:-}" = "merge" ]; then',
+  '    for refused in ${STUB_REFUSED_MERGE_URLS:-}; do',
+  '      if [ "$refused" = "$url" ]; then status=1; fi',
+  '    done',
+  '  fi',
   '  echo "END $EPOCHREALTIME $who $*" >> "$STUB_LOG"',
   '  exit $status',
   'fi',
@@ -177,10 +183,7 @@ const runScript = (
     { mode: 0o755 },
   );
   const fixturePath = path.join(workingDirectory, 'fixture.json');
-  fs.writeFileSync(
-    fixturePath,
-    JSON.stringify(buildFixture(repositories)),
-  );
+  fs.writeFileSync(fixturePath, JSON.stringify(buildFixture(repositories)));
   const logPath = path.join(workingDirectory, 'gh.log');
   fs.writeFileSync(logPath, '');
   const started = Date.now();
@@ -274,10 +277,17 @@ describe('dependency pull request approval script', () => {
         ]
           .flatMap((url) => [
             `owner pr review --approve ${url}`,
-            `owner pr merge --auto --squash --match-head-commit ${headShaOf(url)} ${url}`,
+            `owner pr merge --squash --match-head-commit ${headShaOf(url)} ${url}`,
           ])
           .sort(),
       );
+      for (const url of [
+        pullRequestUrl('repository-a', 1),
+        pullRequestUrl('repository-a', 2),
+        pullRequestUrl('repository-b', 3),
+      ]) {
+        expect(ownerCallsFor(result.log, url)).toHaveLength(2);
+      }
       const callIndex = (endpoint: string): number =>
         result.log.findIndex((line) => line === `CALL app ${endpoint}`);
       const headRead = callIndex(
@@ -286,19 +296,30 @@ describe('dependency pull request approval script', () => {
       const checkRead = callIndex(
         `repos/${organizationName}/repository-a/commits/repository-a-sha-1/check-runs?per_page=100`,
       );
-      const approval = result.log.findIndex((line) =>
-        line.startsWith(`START `) &&
-        line.endsWith(`owner pr review --approve ${pullRequestUrl('repository-a', 1)}`),
+      const approval = result.log.findIndex(
+        (line) =>
+          line.startsWith(`START `) &&
+          line.endsWith(
+            `owner pr review --approve ${pullRequestUrl('repository-a', 1)}`,
+          ),
       );
       expect(headRead).toBeGreaterThanOrEqual(0);
       expect(checkRead).toBeGreaterThan(headRead);
       expect(approval).toBeGreaterThan(checkRead);
+      const merge = result.log.findIndex(
+        (line) =>
+          line.startsWith('START ') &&
+          line.endsWith(
+            `owner pr merge --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-a', 1))} ${pullRequestUrl('repository-a', 1)}`,
+          ),
+      );
+      expect(merge).toBeGreaterThan(approval);
     },
     jestTimeoutMilliseconds,
   );
 
   test(
-    'merges directly only when enabling auto merge is refused for that pull request',
+    'does not retry a failed merge with a second owner-token write',
     () => {
       const refusedUrl = pullRequestUrl('repository-a', 2);
       const result = runScript(
@@ -308,13 +329,13 @@ describe('dependency pull request approval script', () => {
             pullRequests: [{ number: 1 }, { number: 2 }],
           },
         ],
-        { STUB_AUTO_REFUSED_URLS: refusedUrl },
+        { STUB_REFUSED_MERGE_URLS: refusedUrl },
       );
 
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(`Warning: Failed to merge ${refusedUrl}`);
       expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
         `owner pr review --approve ${refusedUrl}`,
-        `owner pr merge --auto --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
         `owner pr merge --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
       ]);
       expect(
@@ -404,7 +425,7 @@ describe('dependency pull request approval script', () => {
       );
       expect(writeCalls(result.log)).toEqual([
         `owner pr review --approve ${pullRequestUrl('repository-b', 2)}`,
-        `owner pr merge --auto --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-b', 2))} ${pullRequestUrl('repository-b', 2)}`,
+        `owner pr merge --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-b', 2))} ${pullRequestUrl('repository-b', 2)}`,
       ]);
     },
     jestTimeoutMilliseconds,
@@ -425,16 +446,18 @@ describe('dependency pull request approval script', () => {
       );
 
       expect(result.status).toBe(1);
-      expect(result.output).toContain(`Warning: Failed to approve ${refusedUrl}`);
+      expect(result.output).toContain(
+        `Warning: Failed to approve ${refusedUrl}`,
+      );
       expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
         `owner pr review --approve ${refusedUrl}`,
-        `owner pr merge --auto --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
+        `owner pr merge --squash --match-head-commit ${headShaOf(refusedUrl)} ${refusedUrl}`,
       ]);
       expect(
         ownerCallsFor(result.log, pullRequestUrl('repository-a', 2)),
       ).toEqual([
         `owner pr review --approve ${pullRequestUrl('repository-a', 2)}`,
-        `owner pr merge --auto --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-a', 2))} ${pullRequestUrl('repository-a', 2)}`,
+        `owner pr merge --squash --match-head-commit ${headShaOf(pullRequestUrl('repository-a', 2))} ${pullRequestUrl('repository-a', 2)}`,
       ]);
     },
     jestTimeoutMilliseconds,
@@ -463,23 +486,20 @@ describe('dependency pull request approval script', () => {
     jestTimeoutMilliseconds,
   );
 
-  test(
-    'keeps 150 writes at the default write interval, plus the setup time, inside the 420 second job limit',
-    () => {
-      const script = fs.readFileSync(scriptPath, 'utf8');
-      const defaultInterval = Number(
-        script.match(/DPRA_WRITE_INTERVAL_SECONDS:-([0-9.]+)/)?.[1],
-      );
-      const writesForSeventyFiveRepositories = 150;
-      const setupSeconds = 9;
-      const jobLimitSeconds = 420;
+  test('keeps 150 writes at the default write interval, plus the setup time, inside the 420 second job limit', () => {
+    const script = fs.readFileSync(scriptPath, 'utf8');
+    const defaultInterval = Number(
+      script.match(/DPRA_WRITE_INTERVAL_SECONDS:-([0-9.]+)/)?.[1],
+    );
+    const writesForSeventyFiveRepositories = 150;
+    const setupSeconds = 9;
+    const jobLimitSeconds = 420;
 
-      expect(defaultInterval).toBeGreaterThan(0);
-      expect(
-        defaultInterval * writesForSeventyFiveRepositories + setupSeconds,
-      ).toBeLessThanOrEqual(jobLimitSeconds);
-    },
-  );
+    expect(defaultInterval).toBeGreaterThan(0);
+    expect(
+      defaultInterval * writesForSeventyFiveRepositories + setupSeconds,
+    ).toBeLessThanOrEqual(jobLimitSeconds);
+  });
 
   test(
     'neither approves nor merges a pull request whose head moved after its check',
@@ -538,6 +558,33 @@ describe('dependency pull request approval script', () => {
 
       expect(result.status).toBe(0);
       expect(writeCalls(result.log)).toEqual([]);
+    },
+    jestTimeoutMilliseconds,
+  );
+
+  test.each([
+    {
+      name: 'pending',
+      checkRuns: [{ name: 'test', status: 'in_progress', conclusion: '' }],
+    },
+    {
+      name: 'failing',
+      checkRuns: [{ name: 'test', status: 'completed', conclusion: 'failure' }],
+    },
+    { name: 'nochecks', checkRuns: [] },
+  ])(
+    'skips a pull request whose check state is $name without approval or merge',
+    ({ name, checkRuns }) => {
+      const url = pullRequestUrl('repository-a', 1);
+      const result = runScript([
+        { name: 'repository-a', pullRequests: [{ number: 1, checkRuns }] },
+      ]);
+
+      expect(result.status).toBe(0);
+      expect(result.output).toContain(
+        `Skipping ${url} because its check state is ${name}`,
+      );
+      expect(ownerCallsFor(result.log, url)).toEqual([]);
     },
     jestTimeoutMilliseconds,
   );
