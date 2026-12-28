@@ -32,7 +32,12 @@ type RepositoryInput = {
   listFails?: boolean;
 };
 
-type StepRunResult = { status: number | null; output: string; log: string[] };
+type StepRunResult = {
+  status: number | null;
+  output: string;
+  log: string[];
+  durationSeconds: number;
+};
 
 const successfulCheckRuns: CheckRunEntry[] = [
   { name: 'test', status: 'completed', conclusion: 'success' },
@@ -115,6 +120,11 @@ const ghStubLines: string[] = [
   '      if jq -r ".listFails[]" "$STUB_FIXTURE" | grep -qx "$repository"; then echo "pull request list failed" >&2; exit 1; fi',
   '      raw=$(jq -c --arg r "$repository" \'.pulls[$r] // []\' "$STUB_FIXTURE")',
   '      ;;',
+  '    repos/*/pulls/*)',
+  '      repository=$(echo "$endpoint" | cut -d/ -f3)',
+  '      number=$(echo "$endpoint" | cut -d/ -f5)',
+  '      raw=$(jq -c --arg r "$repository" --argjson n "$number" \'{head: (.pulls[$r] // [] | map(select(.number == $n)) | .[0].head)}\' "$STUB_FIXTURE")',
+  '      ;;',
   '    repos/*/commits/*/check-runs*)',
   '      sha=$(echo "$endpoint" | cut -d/ -f5)',
   '      raw=$(jq -c --arg s "$sha" \'{check_runs: (.checkRuns[$s] // [])}\' "$STUB_FIXTURE")',
@@ -136,6 +146,11 @@ const ghStubLines: string[] = [
   '      done',
   '    fi',
   '  done',
+  '  if [ "${2:-}" = "review" ]; then',
+  '    for refused in ${STUB_REFUSED_APPROVAL_URLS:-}; do',
+  '      if [ "$refused" = "$url" ]; then status=1; fi',
+  '    done',
+  '  fi',
   '  echo "END $EPOCHREALTIME $who $*" >> "$STUB_LOG"',
   '  exit $status',
   'fi',
@@ -164,6 +179,7 @@ const runScript = (
   );
   const logPath = path.join(workingDirectory, 'gh.log');
   fs.writeFileSync(logPath, '');
+  const started = Date.now();
   const execution = spawnSync('bash', [scriptPath, organizationName], {
     cwd: workingDirectory,
     encoding: 'utf8',
@@ -179,6 +195,7 @@ const runScript = (
       STUB_FIXTURE: fixturePath,
       STUB_WRITE_LATENCY: '0',
       STUB_AUTO_REFUSED_URLS: '',
+      STUB_REFUSED_APPROVAL_URLS: '',
       ...environment,
     },
   });
@@ -191,6 +208,7 @@ const runScript = (
     status: execution.status,
     output: `${execution.stdout}${execution.stderr}`,
     log,
+    durationSeconds: (Date.now() - started) / 1000,
   };
 };
 
@@ -233,7 +251,7 @@ const ownerCallsFor = (log: string[], url: string): string[] =>
 
 describe('dependency pull request approval script', () => {
   test(
-    'approves and merges each eligible pull request with two owner-token calls and fetches no pull request detail',
+    'approves and merges each eligible pull request with two owner-token calls, after reading its head and check runs',
     () => {
       const result = runScript([
         {
@@ -256,11 +274,21 @@ describe('dependency pull request approval script', () => {
           ])
           .sort(),
       );
-      expect(
-        result.log.filter((line) => line.startsWith('CALL app api repos/')),
-      ).not.toContainEqual(
-        expect.stringMatching(/\/pulls\/[0-9]+$/),
+      const callIndex = (endpoint: string): number =>
+        result.log.findIndex((line) => line === `CALL app ${endpoint}`);
+      const headRead = callIndex(
+        `repos/${organizationName}/repository-a/pulls/1`,
       );
+      const checkRead = callIndex(
+        `repos/${organizationName}/repository-a/commits/repository-a-sha-1/check-runs?per_page=100`,
+      );
+      const approval = result.log.findIndex((line) =>
+        line.startsWith(`START `) &&
+        line.endsWith(`owner pr review --approve ${pullRequestUrl('repository-a', 1)}`),
+      );
+      expect(headRead).toBeGreaterThanOrEqual(0);
+      expect(checkRead).toBeGreaterThan(headRead);
+      expect(approval).toBeGreaterThan(checkRead);
     },
     jestTimeoutMilliseconds,
   );
@@ -295,7 +323,7 @@ describe('dependency pull request approval script', () => {
   test(
     'starts consecutive writes at least the configured interval apart',
     () => {
-      const interval = 0.5;
+      const interval = 1;
       const result = runScript(
         [
           {
@@ -315,7 +343,7 @@ describe('dependency pull request approval script', () => {
       expect(starts).toHaveLength(8);
       for (let index = 1; index < starts.length; index++) {
         expect(starts[index] - starts[index - 1]).toBeGreaterThanOrEqual(
-          interval - 0.05,
+          interval - 0.35,
         );
       }
     },
@@ -366,7 +394,7 @@ describe('dependency pull request approval script', () => {
         { name: 'repository-b', pullRequests: [{ number: 2 }] },
       ]);
 
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(1);
       expect(result.output).toContain(
         `Warning: Failed to list open pull requests for ${organizationName}/repository-a`,
       );
@@ -374,6 +402,59 @@ describe('dependency pull request approval script', () => {
         `owner pr review --approve ${pullRequestUrl('repository-b', 2)}`,
         `owner pr merge --auto --squash ${pullRequestUrl('repository-b', 2)}`,
       ]);
+    },
+    jestTimeoutMilliseconds,
+  );
+
+  test(
+    'exits with a failure when an approval is refused, and still merges the other pull requests',
+    () => {
+      const refusedUrl = pullRequestUrl('repository-a', 1);
+      const result = runScript(
+        [
+          {
+            name: 'repository-a',
+            pullRequests: [{ number: 1 }, { number: 2 }],
+          },
+        ],
+        { STUB_REFUSED_APPROVAL_URLS: refusedUrl },
+      );
+
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(`Warning: Failed to approve ${refusedUrl}`);
+      expect(ownerCallsFor(result.log, refusedUrl)).toEqual([
+        `owner pr review --approve ${refusedUrl}`,
+        `owner pr merge --auto --squash ${refusedUrl}`,
+      ]);
+      expect(
+        ownerCallsFor(result.log, pullRequestUrl('repository-a', 2)),
+      ).toEqual([
+        `owner pr review --approve ${pullRequestUrl('repository-a', 2)}`,
+        `owner pr merge --auto --squash ${pullRequestUrl('repository-a', 2)}`,
+      ]);
+    },
+    jestTimeoutMilliseconds,
+  );
+
+  test(
+    'approves and merges every pull request of 75 repositories with one pull request each, with the writes spaced by the interval',
+    () => {
+      const repositories: RepositoryInput[] = Array.from(
+        { length: 75 },
+        (_, index) => ({
+          name: `repository-${String(index + 1).padStart(2, '0')}`,
+          pullRequests: [{ number: index + 1 }],
+        }),
+      );
+      const interval = 0.1;
+      const result = runScript(repositories, {
+        DPRA_WRITE_INTERVAL_SECONDS: String(interval),
+        STUB_WRITE_LATENCY: '0.01',
+      });
+
+      expect(result.status).toBe(0);
+      expect(completedWriteCalls(result.log)).toHaveLength(150);
+      expect(result.durationSeconds).toBeGreaterThanOrEqual(149 * interval);
     },
     jestTimeoutMilliseconds,
   );

@@ -90,7 +90,7 @@ if [ "\${1:-}" = "api" ]; then
       ;;
     */pulls*)
       jq -c --arg repository "$repository" --arg organization "$STUB_ORGANIZATION_NAME" \\
-        '(.[$repository] // []) | map({user: {login: .login}, head: {ref: .headRef, sha: ($repository + "-pull-request-" + (.number | tostring)), repo: {full_name: (.headRepositoryFullName // ($organization + "/" + $repository))}}, html_url: ("https://github.com/" + $organization + "/" + $repository + "/pull/" + (.number | tostring))})' \\
+        '(.[$repository] // []) | map({number: .number, user: {login: .login}, head: {ref: .headRef, sha: ($repository + "-pull-request-" + (.number | tostring)), repo: {full_name: (.headRepositoryFullName // ($organization + "/" + $repository))}}, html_url: ("https://github.com/" + $organization + "/" + $repository + "/pull/" + (.number | tostring))})' \\
         "$STUB_OPEN_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
       exit 0
       ;;

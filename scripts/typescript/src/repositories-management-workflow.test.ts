@@ -226,11 +226,6 @@ if [ "\${1:-}" = "api" ]; then
     repos/*/pulls*)
       repository="$(printf '%s' "$endpoint" | sed -E 's#^repos/[^/]+/([^/]+)/pulls.*#\\1#')"
       case "$jq_expression" in
-        *.html_url*.head.sha*)
-          jq -c --arg repository "$repository" \\
-            '(.[$repository] // []) | map({number: .number, html_url: .htmlUrl, user: {login: .login}, head: {ref: .headRef, sha: .headSha, repo: {full_name: .headRepository}}})' \\
-            "$STUB_DEPENDABOT_PULL_REQUESTS_JSON" | jq -r "$jq_expression"
-          ;;
         *.head.sha*)
           jq -c --arg repository "$repository" --slurpfile updated "$STUB_OPEN_PULL_REQUEST_UPDATED_AT_JSON" --slurpfile common "$STUB_COMMON_FILE_PULL_REQUEST_INDEXES_JSON" \\
             '(.[$repository] // []) | to_entries | map(. as $entry | {head: {ref: (if ((($common[0][$repository] // []) | index($entry.key)) != null) then "project-common/update-common-files-20261213012807" else "feature" end), sha: ($repository + "-pull-request-" + (.key | tostring))}, updated_at: (($updated[0][$repository] // [])[.key] // "2099-01-01T00:00:00Z")})' \\

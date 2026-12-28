@@ -12,23 +12,14 @@ export CHECK_STATE_SCRIPT="${DPRA_CHECK_STATE_SCRIPT:-$SCRIPT_DIR/workflow-check
 export WRITE_INTERVAL_SECONDS="${DPRA_WRITE_INTERVAL_SECONDS:-1.5}"
 
 list_candidates() {
-  local repository="$1"
-  local pulls url sha state
-  pulls=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$repository/pulls?state=open&per_page=100" --jq ".[] | select(.user.login == \"$BOT_LOGIN\") | select(.head.repo.full_name == \"$ORG_NAME/$repository\") | select(.head.ref | startswith(\"$BRANCH_PREFIX\")) | [.html_url, .head.sha] | @tsv") || {
+  local repository="$1" pulls number url
+  pulls=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$repository/pulls?state=open&per_page=100" --jq ".[] | select(.user.login == \"$BOT_LOGIN\") | select(.head.repo.full_name == \"$ORG_NAME/$repository\") | select(.head.ref | startswith(\"$BRANCH_PREFIX\")) | [.number, .html_url] | @tsv") || {
     echo "Warning: Failed to list open pull requests for $ORG_NAME/$repository"
-    return 0
+    return 1
   }
-  while IFS=$'\t' read -r url sha; do
+  while IFS=$'\t' read -r number url; do
     [ -n "$url" ] || continue
-    state=$(GH_TOKEN="$GH_APP_TOKEN" "$CHECK_STATE_SCRIPT" "$ORG_NAME/$repository" "$sha") || {
-      echo "Warning: Failed to read check runs for $url"
-      continue
-    }
-    if [ "$state" = "nochecks" ] || [ "$state" = "failing" ]; then
-      echo "Skipping $url because its check state is $state"
-      continue
-    fi
-    echo "$url" >>"$CANDIDATE_DIR/$repository"
+    printf '%s %s %s\n' "$repository" "$number" "$url" >>"$CANDIDATE_DIR/$repository"
   done <<<"$pulls"
   return 0
 }
@@ -43,24 +34,43 @@ write_gate() {
 }
 
 approve_and_merge() {
-  local url="$1"
+  local repository="$1" number="$2" url="$3" head_sha state failed=0
+  head_sha=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$repository/pulls/$number" --jq '.head.sha') || {
+    echo "Warning: Failed to read $url"
+    return 1
+  }
+  state=$(GH_TOKEN="$GH_APP_TOKEN" "$CHECK_STATE_SCRIPT" "$ORG_NAME/$repository" "$head_sha") || {
+    echo "Warning: Failed to read check runs for $url"
+    return 1
+  }
+  if [ "$state" = "nochecks" ] || [ "$state" = "failing" ]; then
+    echo "Skipping $url because its check state is $state"
+    return 0
+  fi
   write_gate
-  GH_TOKEN="$GH_OWNER_TOKEN" gh pr review --approve "$url" || echo "Warning: Failed to approve $url"
+  GH_TOKEN="$GH_OWNER_TOKEN" gh pr review --approve "$url" || {
+    echo "Warning: Failed to approve $url"
+    failed=1
+  }
   write_gate
-  GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash "$url" && return 0
-  write_gate
-  GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash "$url" || echo "Warning: Failed to merge $url"
-  return 0
+  if ! GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash "$url"; then
+    write_gate
+    GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash "$url" || {
+      echo "Warning: Failed to merge $url"
+      failed=1
+    }
+  fi
+  return "$failed"
 }
 
 case "${1:-}" in
   --list-candidates)
     list_candidates "$2"
-    exit 0
+    exit $?
     ;;
   --approve-and-merge)
-    approve_and_merge "$2"
-    exit 0
+    approve_and_merge "$2" "$3" "$4"
+    exit $?
     ;;
 esac
 
@@ -86,7 +96,7 @@ read_status=$?
 
 CANDIDATE_LIST="$WORK_DIR/approval-candidates"
 find "$CANDIDATE_DIR" -type f -exec cat {} + >"$CANDIDATE_LIST"
-xargs -r -P "$WRITE_WORKERS" -I{} "$SCRIPT_PATH" --approve-and-merge {} <"$CANDIDATE_LIST"
+xargs -r -P "$WRITE_WORKERS" -L 1 "$SCRIPT_PATH" --approve-and-merge <"$CANDIDATE_LIST"
 write_status=$?
 
 if [ "$read_status" -ne 0 ] || [ "$write_status" -ne 0 ]; then
