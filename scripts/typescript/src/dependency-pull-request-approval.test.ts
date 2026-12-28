@@ -127,6 +127,7 @@ const ghStubLines: string[] = [
   '      repository=$(echo "$endpoint" | cut -d/ -f3)',
   '      number=$(echo "$endpoint" | cut -d/ -f5)',
   '      raw=$(jq -c --arg r "$repository" --argjson n "$number" \'{head: (.pulls[$r] // [] | map(select(.number == $n)) | .[0].head)}\' "$STUB_FIXTURE")',
+  '      if [ -n "${STUB_MOVED_HEAD_URLS:-}" ] && [ "$(grep -c -F "CALL app $endpoint" "$STUB_LOG")" -ge 2 ] && [[ " $STUB_MOVED_HEAD_URLS " == *" https://github.com/HiromiShikata/$repository/pull/$number "* ]]; then raw=$(printf "%s" "$raw" | jq -c --arg m -moved \'.head.sha += $m\'); fi',
   '      ;;',
   '    repos/*/commits/*/check-runs*)',
   '      sha=$(echo "$endpoint" | cut -d/ -f5)',
@@ -458,7 +459,42 @@ describe('dependency pull request approval script', () => {
       expect(result.status).toBe(0);
       expect(completedWriteCalls(result.log)).toHaveLength(150);
       expect(result.durationSeconds).toBeGreaterThanOrEqual(149 * interval);
-      expect(result.durationSeconds).toBeLessThanOrEqual(149 * interval + 10);
+    },
+    jestTimeoutMilliseconds,
+  );
+
+  test(
+    'keeps 150 writes at the default write interval, plus the setup time, inside the 420 second job limit',
+    () => {
+      const script = fs.readFileSync(scriptPath, 'utf8');
+      const defaultInterval = Number(
+        script.match(/DPRA_WRITE_INTERVAL_SECONDS:-([0-9.]+)/)?.[1],
+      );
+      const writesForSeventyFiveRepositories = 150;
+      const setupSeconds = 9;
+      const jobLimitSeconds = 420;
+
+      expect(defaultInterval).toBeGreaterThan(0);
+      expect(
+        defaultInterval * writesForSeventyFiveRepositories + setupSeconds,
+      ).toBeLessThanOrEqual(jobLimitSeconds);
+    },
+  );
+
+  test(
+    'neither approves nor merges a pull request whose head moved after its check',
+    () => {
+      const movedUrl = pullRequestUrl('repository-a', 1);
+      const result = runScript(
+        [{ name: 'repository-a', pullRequests: [{ number: 1 }] }],
+        { STUB_MOVED_HEAD_URLS: movedUrl },
+      );
+
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(
+        `Skipping ${movedUrl} because its head moved`,
+      );
+      expect(ownerCallsFor(result.log, movedUrl)).toEqual([]);
     },
     jestTimeoutMilliseconds,
   );

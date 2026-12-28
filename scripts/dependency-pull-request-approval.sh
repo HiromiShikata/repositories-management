@@ -48,6 +48,14 @@ approve_and_merge() {
     return 0
   fi
   write_gate
+  current_head_sha=$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$ORG_NAME/$repository/pulls/$number" --jq '.head.sha') || {
+    echo "Warning: Failed to re-read $url"
+    return 1
+  }
+  if [ "$current_head_sha" != "$head_sha" ]; then
+    echo "Skipping $url because its head moved from $head_sha to $current_head_sha after the check"
+    return 1
+  fi
   GH_TOKEN="$GH_OWNER_TOKEN" gh pr review --approve "$url" || {
     echo "Warning: Failed to approve $url"
     failed=1
