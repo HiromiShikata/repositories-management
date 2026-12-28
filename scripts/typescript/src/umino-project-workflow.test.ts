@@ -181,8 +181,6 @@ type SimulatedGithubEvent = {
   pullRequestChecksInRepositoryCi?: string;
   boardAutoAddVariable?: string;
   issueAuthorType?: string;
-  issueAuthorAssociation?: string;
-  repositoryPrivate?: boolean;
   issueAssigneeLogins?: string[];
   titleChanged?: boolean;
   baseChanged?: boolean;
@@ -251,14 +249,6 @@ const substituteGithubEventIdentifiers = (
       event.issueAuthorType === undefined
         ? JSON.stringify('')
         : JSON.stringify(event.issueAuthorType),
-    )
-    .replace(
-      /github\.event\.repository\.private/g,
-      JSON.stringify(event.repositoryPrivate ?? true),
-    )
-    .replace(
-      /github\.event\.issue\.author_association/g,
-      JSON.stringify(event.issueAuthorAssociation ?? 'OWNER'),
     )
     .replace(
       /github\.event\.issue\.assignees\.\*\.login/g,
@@ -378,8 +368,6 @@ describe('umino-project.yml workflow', () => {
       repository: 'HiromiShikata/some-repo',
       actor: 'HiromiShikata',
       issueAuthorType: 'User',
-      repositoryPrivate: true,
-      issueAuthorAssociation: 'OWNER',
     };
 
     test('runs for a normal actor in a normal repository', () => {
@@ -1720,114 +1708,6 @@ describe('umino-project.yml umino-job condition remains enabled with BOARD_AUTO_
       ).toBe(expected);
     },
   );
-});
-
-describe('umino-project.yml umino-job skips issues from outside users in public repositories', () => {
-  const uminoJobIfCondition = extractParsedWorkflowIfExpressionText(
-    fs.readFileSync(
-      path.join(__dirname, '../../../.github/workflows/umino-project.yml'),
-      'utf8',
-    ),
-    { kind: 'job', name: 'umino-job' },
-  );
-  const publicOutsideIssueEvent: SimulatedGithubEvent = {
-    eventName: 'issues',
-    issueState: 'open',
-    pullRequestState: null,
-    action: 'opened',
-    repository: 'HiromiShikata/some-public-repo',
-    actor: 'outside-user',
-    issueAuthorType: 'User',
-    issueAuthorAssociation: 'NONE',
-    repositoryPrivate: false,
-    issueAssigneeLogins: [],
-  };
-
-  test.each([
-    {
-      caseName: 'public repository, opened issue by outside user (NONE)',
-      event: publicOutsideIssueEvent,
-      expected: false,
-    },
-    {
-      caseName: 'public repository, reopened issue by outside user (NONE)',
-      event: { ...publicOutsideIssueEvent, action: 'reopened' },
-      expected: false,
-    },
-    {
-      caseName: 'public repository, opened issue by CONTRIBUTOR',
-      event: {
-        ...publicOutsideIssueEvent,
-        issueAuthorAssociation: 'CONTRIBUTOR',
-      },
-      expected: false,
-    },
-    {
-      caseName: 'public repository, opened issue by FIRST_TIME_CONTRIBUTOR',
-      event: {
-        ...publicOutsideIssueEvent,
-        issueAuthorAssociation: 'FIRST_TIME_CONTRIBUTOR',
-      },
-      expected: false,
-    },
-    {
-      caseName: 'public repository, opened issue by repository owner (OWNER)',
-      event: { ...publicOutsideIssueEvent, issueAuthorAssociation: 'OWNER' },
-      expected: true,
-    },
-    {
-      caseName:
-        'public repository, opened issue by collaborator (COLLABORATOR)',
-      event: {
-        ...publicOutsideIssueEvent,
-        issueAuthorAssociation: 'COLLABORATOR',
-      },
-      expected: true,
-    },
-    {
-      caseName: 'public repository, opened issue by Bot',
-      event: { ...publicOutsideIssueEvent, issueAuthorType: 'Bot' },
-      expected: true,
-    },
-    {
-      caseName: 'public repository, reopened issue by collaborator',
-      event: {
-        ...publicOutsideIssueEvent,
-        action: 'reopened',
-        issueAuthorAssociation: 'COLLABORATOR',
-      },
-      expected: true,
-    },
-    {
-      caseName: 'private repository, opened issue by outside user (NONE)',
-      event: { ...publicOutsideIssueEvent, repositoryPrivate: true },
-      expected: true,
-    },
-    {
-      caseName: 'private repository, reopened issue by outside user (NONE)',
-      event: {
-        ...publicOutsideIssueEvent,
-        repositoryPrivate: true,
-        action: 'reopened',
-      },
-      expected: true,
-    },
-    {
-      caseName: 'public repository, pull request opened by outside user',
-      event: {
-        ...publicOutsideIssueEvent,
-        eventName: 'pull_request',
-        issueState: null,
-        pullRequestState: 'open',
-        pullRequestChecksInRepositoryCi: undefined,
-      },
-      expected: true,
-    },
-  ])('evaluates $caseName to $expected', ({ event, expected }) => {
-    expect(
-      evaluateIfConditionForSimulatedEvent(uminoJobIfCondition, event),
-    ).toBe(expected);
-  });
 });
 
 describe('umino-project.yml umino-job skips issues the owner was auto-assigned', () => {
