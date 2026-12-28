@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# Approves and merges the common file sync pull requests of every non-archived
-# repository of an organization, within the 7-minute limit of the
-# repositories-management job.
-#
-# Reads run in parallel, one repository per worker. Writes (approvals and merges)
-# pass through a gate that keeps consecutive write starts at least
-# WRITE_INTERVAL_SECONDS apart. GitHub's secondary rate limits allow no more than
-# 80 content-generating requests per minute and recommend waiting at least one
-# second between writes. The default of 1.5 seconds leaves room for the process
-# start jitter after the gate (up to about 0.3 seconds measured), so consecutive
-# requests stay above one second apart and at most 40 start per minute.
-#
-# Usage: dependency-pull-request-approval.sh <organization>
-# Environment:
-#   GH_APP_TOKEN    reads repositories, pull requests and check runs
-#   GH_OWNER_TOKEN  approves and merges pull requests
-#   DPRA_READ_WORKERS, DPRA_WRITE_WORKERS, DPRA_WRITE_INTERVAL_SECONDS  tuning
 set -uo pipefail
 export LC_ALL=C
 
@@ -28,7 +11,6 @@ export GH_OWNER_TOKEN="${GH_OWNER_TOKEN:-}"
 export CHECK_STATE_SCRIPT="${DPRA_CHECK_STATE_SCRIPT:-$SCRIPT_DIR/workflow-check-runs-state.sh}"
 export WRITE_INTERVAL_SECONDS="${DPRA_WRITE_INTERVAL_SECONDS:-1.5}"
 
-# Writes the URL of every eligible pull request of one repository to CANDIDATE_DIR.
 list_candidates() {
   local repository="$1"
   local pulls url sha state
@@ -51,8 +33,6 @@ list_candidates() {
   return 0
 }
 
-# Blocks until the next write may start. The gate lock is held while sleeping,
-# so the starts of concurrent writers are serialized at least the interval apart.
 write_gate() {
   (
     flock 9
@@ -62,9 +42,6 @@ write_gate() {
   ) 9>"$GATE_LOCK_FILE"
 }
 
-# Approves one pull request, then merges it with auto merge; a direct merge is
-# the fallback when enabling auto merge fails. Failures are reported and do not stop
-# the remaining pull requests.
 approve_and_merge() {
   local url="$1"
   write_gate
@@ -76,8 +53,6 @@ approve_and_merge() {
   return 0
 }
 
-# Worker modes: the main run calls this script again once per repository or per
-# pull request, so every worker shares the environment exported by the main run.
 case "${1:-}" in
   --list-candidates)
     list_candidates "$2"

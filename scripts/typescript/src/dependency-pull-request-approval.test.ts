@@ -90,9 +90,6 @@ const buildFixture = (
   };
 };
 
-// The stub records every api call as "CALL <who> <endpoint>", every write as
-// "START <epoch> <who> <arguments>" and "END <epoch> <who> <arguments>", and
-// answers from the fixture file. Writes sleep STUB_WRITE_LATENCY seconds.
 const ghStubLines: string[] = [
   '#!/usr/bin/env bash',
   'set -uo pipefail',
@@ -197,7 +194,6 @@ const runScript = (
   };
 };
 
-// "who arguments" for every write, in the order it started.
 const writeCalls = (log: string[]): string[] =>
   log
     .filter((line) => line.startsWith('START '))
@@ -248,7 +244,6 @@ describe('dependency pull request approval script', () => {
       ]);
 
       expect(result.status).toBe(0);
-      // Writes of different pull requests run in parallel, so compare as a set.
       expect([...writeCalls(result.log)].sort()).toEqual(
         [
           pullRequestUrl('repository-a', 1),
