@@ -43,7 +43,7 @@ approve_and_merge() {
     echo "Warning: Failed to read check runs for $url"
     return 1
   }
-  if [ "$state" = "nochecks" ] || [ "$state" = "failing" ]; then
+  if [ "$state" != "passing" ]; then
     echo "Skipping $url because its check state is $state"
     return 0
   fi
@@ -61,12 +61,9 @@ approve_and_merge() {
     failed=1
   }
   write_gate
-  if ! GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash --match-head-commit "$head_sha" "$url"; then
-    write_gate
-    GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash --match-head-commit "$head_sha" "$url" || {
-      echo "Warning: Failed to merge $url"
-      failed=1
-    }
+  if ! GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash --match-head-commit "$head_sha" "$url"; then
+    echo "Warning: Failed to merge $url"
+    failed=1
   fi
   return "$failed"
 }
