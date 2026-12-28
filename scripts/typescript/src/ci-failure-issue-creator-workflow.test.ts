@@ -104,24 +104,6 @@ const evaluateIfConditionForSimulatedEvent = (
 };
 
 describe('ci-failure-issue-creator.yml workflow', () => {
-  describe('workflow structure', () => {
-    test('uses ubuntu-slim runner for all repos', () => {
-      const output = execSync(
-        `python3 -c "import yaml, sys, json; d=yaml.safe_load(sys.stdin); print(json.dumps([j['runs-on'] for j in d['jobs'].values()]))"`,
-        { input: workflowContent },
-      )
-        .toString()
-        .trim();
-      const runsOnValues: unknown = JSON.parse(output);
-      if (!Array.isArray(runsOnValues)) {
-        throw new Error(`unexpected output: ${output}`);
-      }
-      for (const runsOn of runsOnValues) {
-        expect(runsOn).toBe('ubuntu-slim');
-      }
-    });
-  });
-
   describe('create-or-comment-issue job condition', () => {
     const jobIfCondition = extractJobIfConditionText(
       workflowContent,

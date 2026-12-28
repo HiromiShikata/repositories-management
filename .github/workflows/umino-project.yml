@@ -44,7 +44,7 @@ jobs:
          github.event.action == 'opened' &&
          vars.BOARD_AUTO_ADD == 'true' &&
          github.event.issue.user.type != 'Bot'))
-    runs-on: ubuntu-slim
+    runs-on: ${{ github.event.repository.private && 'ubuntu-slim' || 'ubuntu-latest' }}
     permissions:
       contents: read
       issues: read
