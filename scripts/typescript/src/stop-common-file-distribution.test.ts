@@ -125,10 +125,8 @@ test('distribution gate succeeds and writes distribute output when no synced fil
       },
     });
 
-    expect({
-      status: result.status,
-      output: readFileSync(output, 'utf8'),
-    }).toEqual({ status: 0, output: expect.stringMatching(/^distribute=(true|false)\n$/) });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, 'utf8')).toMatch(/^distribute=(true|false)\n$/);
     expect(result.stderr).not.toContain('No FILES_TO_SYNC entries');
     expect(existsSync(calls)).toBe(true);
   } finally {
