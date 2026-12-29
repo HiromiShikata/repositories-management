@@ -14,8 +14,8 @@ const repository = `${owner}/${repositoryName}`;
 const variableName = 'PULL_REQUEST_CHECKS_IN_REPOSITORY_CI';
 const variableEndpoint = `repos/${repository}/actions/variables/${variableName}`;
 
-const defaultContexts = ['umino-job'];
-const repositoryCiContexts = ['ci', 'umino-job'];
+const defaultContexts: string[] = [];
+const repositoryCiContexts = ['ci'];
 
 const notFoundError = 'gh: Not Found (HTTP 404)';
 const serverError = 'gh: Server Error (HTTP 500)';

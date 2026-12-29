@@ -37,15 +37,6 @@ if [ "$utc_weekday" = "1" ]; then
   exit 0
 fi
 
-synced_patterns=()
-while IFS= read -r entry; do
-  synced_patterns+=("$entry")
-done < <(sed -n '/FILES_TO_SYNC=(/,/^ *)/p' "$workflow_file" | grep -o '"[^"]*"' | tr -d '"')
-if [ "${#synced_patterns[@]}" -eq 0 ]; then
-  echo "No FILES_TO_SYNC entries found in $workflow_file" >&2
-  exit 1
-fi
-
 scheduled_runs="$(gh api --paginate "repos/$repository/actions/workflows/$(basename "$workflow_file")/runs?event=schedule&per_page=100" --jq '.workflow_runs[] | "\(.id)\t\(.created_at)\t\(.head_sha)"')"
 since_run=""
 while IFS=$'\t' read -r run_id run_created_at run_head_sha; do
@@ -53,22 +44,16 @@ while IFS=$'\t' read -r run_id run_created_at run_head_sha; do
 
   job_results="$(gh api --paginate "repos/$repository/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | "\(.name)\t\(.conclusion)"')"
   distribution_gate_conclusion=""
-  update_repos_conclusion=""
   label_sync_conclusion=""
   secrets_sync_conclusion=""
   while IFS=$'\t' read -r job_name job_conclusion; do
     case "$job_name" in
     distribution-gate) distribution_gate_conclusion="$job_conclusion" ;;
-    update-repos) update_repos_conclusion="$job_conclusion" ;;
     label-sync) label_sync_conclusion="$job_conclusion" ;;
     secrets-sync) secrets_sync_conclusion="$job_conclusion" ;;
     esac
   done <<<"$job_results"
 
-  case "$update_repos_conclusion" in
-  success|skipped) ;;
-  *) continue ;;
-  esac
   case "$label_sync_conclusion" in
   success|skipped) ;;
   *) continue ;;
@@ -104,7 +89,7 @@ if ! git cat-file -e "${since_sha}^{commit}" 2>/dev/null; then
   exit 0
 fi
 
-watched_patterns=("${fixed_watched_patterns[@]}" "${synced_patterns[@]}")
+watched_patterns=("${fixed_watched_patterns[@]}")
 changed_file="$(git diff --name-only "$since_sha" HEAD -- "${watched_patterns[@]}" | head -n 1)"
 if [ -n "$changed_file" ]; then
   echo "Distributing: $changed_file changed since $since_sha."

@@ -170,7 +170,7 @@ describe('promote-pending-repository-ci-variable.sh', () => {
         expectedStderrContainsRepository: true,
       },
       {
-        name: 'pending without umino-job',
+        name: 'pending with ci only',
         input: {
           variableOutcome: 'success',
           variableValue: 'pending',
@@ -179,10 +179,10 @@ describe('promote-pending-repository-ci-variable.sh', () => {
           patchOutcome: 'success',
           readBackValue: 'true',
         },
-        expectedExit: 1,
-        expectedPatchCalled: false,
+        expectedExit: 0,
+        expectedPatchCalled: true,
         expectedContextsRead: true,
-        expectedStderrContainsRepository: true,
+        expectedStderrContainsRepository: false,
       },
       {
         name: 'pending with a contexts read error',

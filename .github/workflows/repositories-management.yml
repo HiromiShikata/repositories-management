@@ -53,208 +53,6 @@ jobs:
           GATE_REPOSITORY_LIST_TOKEN: ${{ steps.app-token.outputs.token }}
         run: scripts/workflow-distribution-gate.sh
 
-  update-repos:
-    needs: distribution-gate
-    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: |
-          sudo apt-get update
-          sudo apt-get install gh
-      - name: Generate hs-bot-gh-ap installation token
-        id: app-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
-          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
-          owner: HiromiShikata
-      - name: Verify App token identity
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
-      - name: Sync Files to All repositories
-        env:
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(GH_TOKEN="$APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
-          FILES_TO_SYNC=(
-            ".github/workflows/umino-project.yml"
-            ".github/workflows/pull-request-title-recheck.yml"
-            ".github/workflows/configs/commitlint.config.mjs"
-            "scripts/reject-bare-issue-number-references.sh"
-            "scripts/check-pull-request-linked-issues-runner.sh"
-            "scripts/ensure-repositories-management-scripts-typescript.sh"
-            "scripts/project-board-selection.sh"
-            "scripts/pull-request-check-gate.sh"
-            "scripts/check-dont-merge-marker.sh"
-            "scripts/pull-request-commit-lint.sh"
-            "scripts/pull-request-gitleaks.sh"
-            "scripts/pull-request-title-check.sh"
-            "scripts/pull-request-title-recheck.sh"
-            "scripts/add-url-item-to-project-board.sh"
-            ".github/workflows/api-created_issue_pr.yml"
-            ".github/workflows/ci-failure-issue-creator.yml"
-            "scripts/ci-fetch-check-run-details.sh"
-            "scripts/ci-failure-default-branch-upsert-issue.sh"
-            ".github/CODEOWNERS"
-            ".github/copilot-instructions.md"
-            ".github/instructions/code-review.instructions.md"
-            "renovate.json"
-            ".gitleaks.toml"
-            ".prettierignore"
-            )
-          FILES_TO_REMOVE=(
-            ".github/workflows/commit-lint.yml"
-            ".github/workflows/secret-scan.yml"
-            ".github/workflows/create-pr.yml"
-            "scripts/enable-auto-merge-error-handler.sh"
-            "scripts/enable-auto-merge-error-handler.test.ts"
-            "scripts/get-pr-node-id-with-retry.sh"
-            ".github/workflows/close-manual-prs.yml"
-            ".github/workflows/configs/commitlint.config.cjs"
-            )
-          for REPO in $REPO_LIST; do
-            echo "REPO: $REPO"
-            GH_TOKEN="$APP_TOKEN" "$GITHUB_WORKSPACE/scripts/common-file-sync-pull-request-cleanup.sh" "$ORG_NAME" "$REPO" || echo "Warning: cleanup of previous common file pull requests and branches did not fully complete for $REPO"
-
-            GH_TOKEN="$APP_TOKEN" gh repo clone $ORG_NAME/$REPO
-
-            for FILE in "${FILES_TO_SYNC[@]}"; do
-              DIRECTORY=$(dirname $FILE)
-              mkdir -p $REPO/$DIRECTORY
-              cp $FILE $REPO/$FILE
-            done
-
-            "$GITHUB_WORKSPACE/scripts/remove-legacy-workflow-files.sh" "$REPO"
-            cd $REPO
-            for FILE in "${FILES_TO_REMOVE[@]}"; do
-              git rm -f --quiet --ignore-unmatch -- "$FILE"
-            done
-            git config --local user.email "action@github.com"
-            git config --local user.name "GitHub Action"
-            git diff
-            git add .
-            git diff --staged --quiet && { echo "No changes in $REPO"; cd ..; rm -rf $REPO; continue; }
-            if git diff --staged | "$GITHUB_WORKSPACE/scripts/is-whitespace-or-quote-only-diff.sh"; then
-              echo "Only whitespace/quote-style changes in $REPO, skipping"
-              cd ..; rm -rf $REPO; continue
-            fi
-            git commit -m "autogen: updated common files in $ORG_NAME" 
-            ACTION_RUN_ID=${{ github.run_id }}
-            ACTION_LINK="https://github.com/${{ github.repository }}/actions/runs/$ACTION_RUN_ID"
-            BRANCH_NAME="project-common/update-common-files-$(date +%Y%m%d%H%M%S)"
-            DEFAULT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-            git switch -c $BRANCH_NAME
-            git remote set-url origin "https://github.com/$ORG_NAME/$REPO.git"
-            AUTH_HEADER=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
-            echo "::add-mask::$AUTH_HEADER"
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_HEADER" git push origin "$BRANCH_NAME"
-            EXPECTED_PR_URL_PREFIX="https://github.com/$ORG_NAME/$REPO/pull/"
-            PR_URL=""
-            if PR_CREATE_OUTPUT=$(GH_TOKEN=$APP_TOKEN gh pr create --repo "$ORG_NAME/$REPO" --base "$DEFAULT_BRANCH" --head "$BRANCH_NAME" --title "autogen: updated common files in $ORG_NAME" --body "This PR has been created automatically. \nLog: $ACTION_LINK" 2>&1); then
-              PR_URL=$(printf '%s\n' "$PR_CREATE_OUTPUT" | grep -E '^https://github\.com/[^/]+/[^/]+/pull/[0-9]+$' | tail -n 1)
-              case "$PR_URL" in
-                "$EXPECTED_PR_URL_PREFIX"*) ;;
-                *) echo "Warning: the created pull request URL for $REPO is not under $EXPECTED_PR_URL_PREFIX: $PR_CREATE_OUTPUT"; PR_URL="" ;;
-              esac
-            else
-              echo "Warning: Failed to create PR for $REPO, falling back to the pull request opened by the Create PR workflow: $PR_CREATE_OUTPUT"
-              for ATTEMPT in 1 2 3; do
-                PR_URL=$(GH_TOKEN=$APP_TOKEN gh pr list --repo "$ORG_NAME/$REPO" --head "$BRANCH_NAME" --state open --json url,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].url // ""') || { echo "Warning: Failed to list open pull requests for $ORG_NAME/$REPO head $BRANCH_NAME (attempt $ATTEMPT of 3)"; PR_URL=""; }
-                case "$PR_URL" in
-                  "$EXPECTED_PR_URL_PREFIX"*) ;;
-                  *) PR_URL="" ;;
-                esac
-                [ -n "$PR_URL" ] && break
-                if [ "$ATTEMPT" -lt 3 ]; then
-                  echo "No open pull request yet for $ORG_NAME/$REPO head $BRANCH_NAME (attempt $ATTEMPT of 3); retrying in 10s"
-                  sleep 10s
-                else
-                  echo "No open pull request yet for $ORG_NAME/$REPO head $BRANCH_NAME (attempt $ATTEMPT of 3)"
-                fi
-              done
-            fi
-            if [ -n "$PR_URL" ]; then
-              echo "PR_URL: $PR_URL"
-              PR_NUMBER=$(echo "$PR_URL" | grep -oE '[0-9]+$')
-              GH_TOKEN=$APP_TOKEN gh api --method POST repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER/requested_reviewers --field 'reviewers[]=copilot-pull-request-reviewer[bot]' || echo "Warning: Failed to request Copilot review for $REPO/$PR_NUMBER (non-fatal)"
-              echo "$PR_URL" >> "$RUNNER_TEMP/approve-pr-urls.txt"
-            else
-              echo "Warning: No open pull request found to approve for $REPO head $BRANCH_NAME"
-            fi
-            cd ..
-            rm -rf $REPO
-            sleep 10s
-          done
-      - name: Approve synced pull requests
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: |
-          if [ ! -f "$RUNNER_TEMP/approve-pr-urls.txt" ]; then
-            echo "No pull requests to approve"
-            exit 0
-          fi
-          while read -r PR_URL; do
-            [ -n "$PR_URL" ] || continue
-            gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
-          done < "$RUNNER_TEMP/approve-pr-urls.txt"
-
-  dependency-pull-request-approval:
-    needs: [distribution-gate, update-repos]
-    if: ${{ always() && needs.distribution-gate.result == 'success' && needs.distribution-gate.outputs.distribute == 'true' && needs.update-repos.result != 'cancelled' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 7
-    steps:
-      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Generate hs-bot-gh-ap installation token
-        id: app-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
-          private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
-          owner: HiromiShikata
-      - name: Verify App token identity
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
-      - name: Approve dependency update pull requests
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_OWNER_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: |
-          ORG_NAME="${{ env.ORG_NAME }}"
-          REPO_LIST=$(gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
-          for REPO in $REPO_LIST; do
-            PR_URLS=$(gh api "repos/$ORG_NAME/$REPO/pulls?state=open&per_page=100" --jq ".[] | select(.user.login == \"hs-bot-gh-app[bot]\") | select(.head.repo.full_name == \"$ORG_NAME/$REPO\") | select(.head.ref | startswith(\"project-common/update-common-files-\")) | .html_url") || { echo "Warning: Failed to list open pull requests for $ORG_NAME/$REPO"; continue; }
-            for PR_URL in $PR_URLS; do
-              PR_NUMBER="${PR_URL##*/}"
-              HEAD_SHA=$(gh api "repos/$ORG_NAME/$REPO/pulls/$PR_NUMBER" --jq '.head.sha') || { echo "Warning: Failed to read $PR_URL"; continue; }
-              CHECK_STATE=$(GH_TOKEN="$GH_APP_TOKEN" "$GITHUB_WORKSPACE/scripts/workflow-check-runs-state.sh" "$ORG_NAME/$REPO" "$HEAD_SHA") || { echo "Warning: Failed to read check runs for $PR_URL"; continue; }
-              if [ "$CHECK_STATE" = "nochecks" ] || [ "$CHECK_STATE" = "failing" ]; then
-                echo "Skipping $PR_URL because its check state is $CHECK_STATE"
-                continue
-              fi
-              GH_TOKEN="$GH_OWNER_TOKEN" gh pr review --approve "$PR_URL" || echo "Warning: Failed to approve $PR_URL"
-              GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --auto --squash "$PR_URL" || GH_TOKEN="$GH_OWNER_TOKEN" gh pr merge --squash "$PR_URL" || echo "Warning: Failed to merge $PR_URL"
-            done
-          done
-
   label-sync:
     needs: distribution-gate
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
@@ -337,7 +135,7 @@ jobs:
           done
 
   repository-config:
-    needs: [distribution-gate, update-repos]
+    needs: [distribution-gate]
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
     runs-on: ubuntu-latest
     steps:
@@ -477,17 +275,6 @@ jobs:
             done
             printf '%s\n' "$common_contexts"
           }
-          default_branch_has_common_workflow() {
-            local repository_slug="$1" lookup_output
-            if lookup_output="$(GH_TOKEN="$GH_APP_TOKEN" gh api "repos/$repository_slug/contents/.github/workflows/umino-project.yml" --silent 2>&1)"; then
-              return 0
-            fi
-            case "$lookup_output" in
-              *"HTTP 404"*) ;;
-              *) echo "WARNING: could not read the common workflow file of $repository_slug: $lookup_output" >&2 ;;
-            esac
-            return 1
-          }
           unproven_required_status_check_contexts() {
             local repository_slug="$1" already_required_contexts="$2" required_contexts="$3" activity_cutoff="${4:-}"
             local missing_contexts="" reported_contexts="" sync_pull_request_contexts="" unproven_contexts="" context
@@ -507,9 +294,6 @@ jobs:
             while IFS= read -r context; do
               [ -z "$context" ] && continue
               if printf '%s\n' "$reported_contexts" | grep -Fxq "$context"; then
-                continue
-              fi
-              if [ "$context" = "umino-job" ] && default_branch_has_common_workflow "$repository_slug"; then
                 continue
               fi
               if [ -z "$unproven_contexts" ]; then
@@ -617,8 +401,13 @@ jobs:
                 sleep 5s
                 continue
               fi
-              echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO; applying the default required status check contexts"
-              REQUIRED_CONTEXT_LINES="umino-job"
+              echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO; keeping the required status checks it already has"
+              REQUIRED_CONTEXT_LINES="$ALREADY_REQUIRED_CONTEXTS"
+            fi
+            if [ -z "$REQUIRED_CONTEXT_LINES" ]; then
+              echo "INFO: $REPO has no required status check to set; its branch protection is left unchanged"
+              sleep 5s
+              continue
             fi
             mapfile -t REQUIRED_CONTEXT_ARGS <<< "$REQUIRED_CONTEXT_LINES"
             REQUIRED_CHECKS_JSON="$("$GITHUB_WORKSPACE/scripts/branch-protection-required-checks.sh" "$ORG_NAME/$REPO" "$DEFAULT_BRANCH" "${REQUIRED_CONTEXT_ARGS[@]}")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
