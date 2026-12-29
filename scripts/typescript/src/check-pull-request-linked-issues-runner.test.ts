@@ -184,7 +184,7 @@ describe('check-pull-request-linked-issues-runner.sh runtime dependencies', () =
       isRecord(rootEntry) &&
         isRecord(rootEntry.dependencies) &&
         rootEntry.dependencies.tsx,
-    ).toBe('4.23.15');
+    ).toBe('4.23.18');
     expect(isRecord(tsxEntry) && tsxEntry.dev === undefined).toBe(true);
     expect(isRecord(esbuildEntry) && esbuildEntry.dev === undefined).toBe(true);
   });
