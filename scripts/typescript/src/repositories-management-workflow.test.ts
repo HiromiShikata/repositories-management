@@ -1431,15 +1431,21 @@ describe('repository-config expected skips that can never succeed', () => {
         missingStatusCheckContextRepository,
         mainDefaultBranchRepository,
       ],
+      repositoryVariables: {
+        [missingStatusCheckContextRepository.name]: ciVariableEnabled,
+      },
       unprotectedRepositories: [missingStatusCheckContextRepository.name],
       openPullRequestCheckRuns: {
         [missingStatusCheckContextRepository.name]: [['build-and-test']],
       },
     });
     expect(result.output).not.toContain('EXPECTED SKIP');
-    for (const context of requiredStatusCheckContexts) {
-      expect(result.output).toContain(context);
-    }
+    expect(result.output).toContain(
+      `WARNING: not protecting ${missingStatusCheckContextRepository.name}`,
+    );
+    expect(result.output).toContain(
+      `Branch protection settings updated for ${mainDefaultBranchRepository.name}`,
+    );
   });
 });
 
@@ -1526,7 +1532,7 @@ describe('repository-config required contexts per repository variable', () => {
       },
       unprotectedRepositories: [repositoryWithCiVariable.name],
       openPullRequestCheckRuns: {
-        [repositoryWithCiVariable.name]: [['ci']],
+        [repositoryWithCiVariable.name]: [['build-and-test'], ['ci']],
       },
       openPullRequestUpdatedAt: {
         [repositoryWithCiVariable.name]: [
