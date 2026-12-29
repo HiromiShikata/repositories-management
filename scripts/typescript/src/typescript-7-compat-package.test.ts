@@ -53,7 +53,7 @@ describe('TypeScript 7 compatibility package', () => {
 
     expect(
       readPackageDevelopmentDependency(packageJson, '@typescript/native'),
-    ).toBe('npm:typescript@^7.0.2');
+    ).toBe('npm:typescript@^7.1.2');
   });
 
   test('declares the TypeScript 6 compatibility API alias', () => {
@@ -82,10 +82,10 @@ describe('TypeScript 7 compatibility package', () => {
 
     expect(rootPackage?.devDependencies).toEqual({
       ...rootDevelopmentDependencies,
-      '@typescript/native': 'npm:typescript@^7.0.2',
+      '@typescript/native': 'npm:typescript@^7.1.2',
       typescript: 'npm:@typescript/typescript6@^6.0.2',
     });
-    expect(hasVersion(nativePackage, /^7\.0\.2$/)).toBe(true);
+    expect(hasVersion(nativePackage, /^7\.1\.2$/)).toBe(true);
     expect(hasVersion(compatibilityPackage, /^6\./)).toBe(true);
     expect(compatibilityPackage?.name).toBe('@typescript/typescript6');
   });
@@ -94,11 +94,10 @@ describe('TypeScript 7 compatibility package', () => {
     const packageJson = readJson(typescriptPackageJsonPath);
     const installedPackageJsonPath = require.resolve('typescript/package.json');
     const installedPackage = readJson(installedPackageJsonPath);
-    const tscVersion = execFileSync(
-      'npx',
-      ['tsc', '--version'],
-      { cwd: typescriptPackageDirectoryPath, encoding: 'utf8' },
-    ).trim();
+    const tscVersion = execFileSync('npx', ['tsc', '--version'], {
+      cwd: typescriptPackageDirectoryPath,
+      encoding: 'utf8',
+    }).trim();
 
     expect(readPackageDevelopmentDependency(packageJson, 'typescript')).toBe(
       'npm:@typescript/typescript6@^6.0.2',
@@ -112,6 +111,6 @@ describe('TypeScript 7 compatibility package', () => {
         typeof installedPackage.version === 'string' &&
         /^6\./.test(installedPackage.version),
     ).toBe(true);
-    expect(tscVersion).toBe('Version 7.0.2');
+    expect(tscVersion).toBe('Version 7.1.2');
   });
 });
