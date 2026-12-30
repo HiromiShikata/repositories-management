@@ -431,6 +431,11 @@ jobs:
           fi
           "$RUNNER_TEMP/run-base-check.sh" "$ROOT" scripts/pull-request-gitleaks.sh
         if: github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
+      # The linked-issues token is read-only issues scope and is owner-wide on purpose:
+      # the check must read issues in other repositories named by Ref/closing references
+      # in the pull request body, and a repositories allowlist would make those reads
+      # return 404 and fail the check. Contents permission was removed because the check
+      # does not read repository contents.
       - name: Generate linked-issues app token
         id: linked-issues-app-token
         if: >-
@@ -440,7 +445,6 @@ jobs:
           client-id: ${{ secrets.HS_BOT_GH_AP_CLIENT_ID }}
           private-key: ${{ secrets.HS_BOT_GH_AP_PRIVATE_KEY }}
           owner: HiromiShikata
-          permission-contents: read
           permission-issues: read
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: linked-issues-checkout
