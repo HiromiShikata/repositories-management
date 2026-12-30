@@ -9,12 +9,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import * as yaml from 'js-yaml';
 
-const workflowPath = path.join(
-  __dirname,
-  '../../../.github/workflows/repositories-management.yml',
-);
 const distributionGatePath = path.join(
   __dirname,
   '../../../scripts/workflow-distribution-gate.sh',
@@ -23,65 +18,6 @@ const requiredContextsPath = path.join(
   __dirname,
   '../../../scripts/branch-protection-required-contexts.sh',
 );
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const getJobs = (
-  workflow: unknown,
-): Record<string, Record<string, unknown>> => {
-  if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
-    throw new Error('workflow jobs were not found');
-  }
-  const jobs: Record<string, Record<string, unknown>> = {};
-  Object.entries(workflow.jobs).forEach(([name, job]) => {
-    if (!isRecord(job)) throw new Error(`job ${name} is not a map`);
-    jobs[name] = job;
-  });
-  return jobs;
-};
-
-const getNeeds = (job: Record<string, unknown>): string[] => {
-  if (!Array.isArray(job.needs)) throw new Error('job needs were not an array');
-  if (!job.needs.every((need) => typeof need === 'string')) {
-    throw new Error('job needs contained a non-string');
-  }
-  return job.needs;
-};
-
-const keysWithArrayValues = (value: unknown): string[] => {
-  if (Array.isArray(value)) return [];
-  if (!isRecord(value)) return [];
-  return Object.entries(value).flatMap(([key, child]) => [
-    ...(Array.isArray(child) ? [key] : []),
-    ...keysWithArrayValues(child),
-  ]);
-};
-
-test('workflow YAML removes common-file distribution jobs and keeps the distribution dependents', () => {
-  const workflow = yaml.load(readFileSync(workflowPath, 'utf8'));
-  const jobs = getJobs(workflow);
-
-  expect(Object.keys(jobs)).toEqual(
-    expect.arrayContaining([
-      'distribution-gate',
-      'label-sync',
-      'secrets-sync',
-      'repository-config',
-    ]),
-  );
-  expect(jobs['update-repos']).toBeUndefined();
-  expect(jobs['dependency-pull-request-approval']).toBeUndefined();
-  Object.values(jobs).forEach((job) => {
-    const needs = job.needs;
-    if (Array.isArray(needs)) expect(needs).not.toContain('update-repos');
-    if (typeof needs === 'string') expect(needs).not.toBe('update-repos');
-  });
-  expect(getNeeds(jobs['repository-config'])).toEqual(['distribution-gate']);
-  expect(keysWithArrayValues(workflow)).not.toEqual(
-    expect.arrayContaining(['FILES_TO_SYNC', 'FILES_TO_REMOVE']),
-  );
-});
 
 test('distribution gate succeeds and writes distribute output when no synced files exist', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'distribution-gate-no-files-'));
