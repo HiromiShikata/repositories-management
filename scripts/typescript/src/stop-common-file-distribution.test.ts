@@ -27,7 +27,9 @@ const requiredContextsPath = path.join(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const getJobs = (workflow: unknown): Record<string, Record<string, unknown>> => {
+const getJobs = (
+  workflow: unknown,
+): Record<string, Record<string, unknown>> => {
   if (!isRecord(workflow) || !isRecord(workflow.jobs)) {
     throw new Error('workflow jobs were not found');
   }
@@ -95,19 +97,26 @@ test('distribution gate succeeds and writes distribute output when no synced fil
       '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$GH_CALLS"\nexit 0\n',
       { mode: 0o755 },
     );
-    writeFileSync(path.join(repository, '.github-workflow.yml'), 'name: test\n');
+    writeFileSync(
+      path.join(repository, '.github-workflow.yml'),
+      'name: test\n',
+    );
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repository });
     execFileSync('git', ['add', '-A'], { cwd: repository });
-    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'test'], {
-      cwd: repository,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 'Tester',
-        GIT_AUTHOR_EMAIL: 'tester@example.com',
-        GIT_COMMITTER_NAME: 'Tester',
-        GIT_COMMITTER_EMAIL: 'tester@example.com',
+    execFileSync(
+      'git',
+      ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'test'],
+      {
+        cwd: repository,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Tester',
+          GIT_AUTHOR_EMAIL: 'tester@example.com',
+          GIT_COMMITTER_NAME: 'Tester',
+          GIT_COMMITTER_EMAIL: 'tester@example.com',
+        },
       },
-    });
+    );
     writeFileSync(output, '');
     const result = spawnSync('bash', [distributionGatePath], {
       cwd: repository,
@@ -183,24 +192,33 @@ test.each<ContextCase>([
     mkdirSync(bin);
     writeFileSync(path.join(bin, 'gh'), ghStub, { mode: 0o755 });
     writeFileSync(callLog, '');
-    const result = spawnSync('bash', [requiredContextsPath, 'HiromiShikata/managed-repo'], {
-      cwd: root,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH ?? ''}`,
-        GH_CALL_LOG: callLog,
-        GH_STUB_OUTCOME: testCase.protectionOutcome,
-        GH_STUB_BODY: testCase.protectionBody,
-        GH_STUB_ERROR: 'gh: Server Error (HTTP 500)',
+    const result = spawnSync(
+      'bash',
+      [requiredContextsPath, 'HiromiShikata/managed-repo'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          GH_CALL_LOG: callLog,
+          GH_STUB_OUTCOME: testCase.protectionOutcome,
+          GH_STUB_BODY: testCase.protectionBody,
+          GH_STUB_ERROR: 'gh: Server Error (HTTP 500)',
+        },
       },
-    });
+    );
 
     expect({
       status: result.status,
       lines: result.stdout.split('\n').filter((line) => line.length > 0),
-    }).toEqual({ status: testCase.expectedStatus, lines: testCase.expectedLines });
-    expect(readFileSync(callLog, 'utf8')).toContain('repos/HiromiShikata/managed-repo');
+    }).toEqual({
+      status: testCase.expectedStatus,
+      lines: testCase.expectedLines,
+    });
+    expect(readFileSync(callLog, 'utf8')).toContain(
+      'repos/HiromiShikata/managed-repo',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
