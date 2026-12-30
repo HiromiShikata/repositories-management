@@ -13,8 +13,7 @@ const defaultBranch = 'main';
 const variableEndpoint =
   `repos/${repository}/actions/variables/` +
   'PULL_REQUEST_CHECKS_IN_REPOSITORY_CI';
-const contextsEndpoint =
-  `repos/${repository}/branches/${defaultBranch}/protection/required_status_checks`;
+const contextsEndpoint = `repos/${repository}/branches/${defaultBranch}/protection/required_status_checks`;
 
 const ghStubSource = `#!/usr/bin/env bash
 set -uo pipefail
@@ -137,6 +136,27 @@ const runScript = (input: CaseInput): ScriptRun => {
 };
 
 describe('promote-pending-repository-ci-variable.sh', () => {
+  test('promotes a pending variable when the required contexts contain ci without umino-job', () => {
+    const run = runScript({
+      variableOutcome: 'success',
+      variableValue: 'pending',
+      contextsOutcome: 'success',
+      contexts: ['ci'],
+      patchOutcome: 'success',
+      readBackValue: 'true',
+    });
+    const calls = run.calls.map((call) => call.split(' '));
+    const patchCalls = calls.filter(
+      (call) =>
+        call[0] === 'api' && call[1] === '--method' && call[2] === 'PATCH',
+    );
+
+    expect(run.status).toBe(0);
+    expect(patchCalls).toEqual([
+      ['api', '--method', 'PATCH', variableEndpoint, '-f', 'value=true'],
+    ]);
+  });
+
   test('promotes only pending variables after both required contexts are present', () => {
     const cases: TestCase[] = [
       {
@@ -294,9 +314,7 @@ describe('promote-pending-repository-ci-variable.sh', () => {
       const calls = run.calls.map((call) => call.split(' '));
       const patchCalls = calls.filter(
         (call) =>
-          call[0] === 'api' &&
-          call[1] === '--method' &&
-          call[2] === 'PATCH',
+          call[0] === 'api' && call[1] === '--method' && call[2] === 'PATCH',
       );
       const contextsCalls = calls.filter(
         (call) => call[0] === 'api' && call[1] === contextsEndpoint,
@@ -318,14 +336,7 @@ describe('promote-pending-repository-ci-variable.sh', () => {
 
       if (testCase.expectedPatchCalled) {
         expect(patchCalls).toEqual([
-          [
-            'api',
-            '--method',
-            'PATCH',
-            variableEndpoint,
-            '-f',
-            'value=true',
-          ],
+          ['api', '--method', 'PATCH', variableEndpoint, '-f', 'value=true'],
         ]);
       }
     });
