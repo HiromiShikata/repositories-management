@@ -394,21 +394,11 @@ jobs:
               continue
             fi
             REQUIRED_CONTEXT_LINES="$(EXISTING_REQUIRED_CONTEXTS="$ALREADY_REQUIRED_CONTEXTS" "$GITHUB_WORKSPACE/scripts/branch-protection-required-contexts.sh" "$ORG_NAME/$REPO")" && REQUEST_EXIT_CODE=0 || REQUEST_EXIT_CODE=$?
-            if [ "$REQUEST_EXIT_CODE" -ne 0 ]; then
-              if printf '%s\n' "$ALREADY_REQUIRED_CONTEXTS" | grep -Fxq 'ci'; then
-                echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO, and it already requires the ci status check, so it is not reconfigured; continuing with the remaining repositories"
-                FAILED_REPOS="$FAILED_REPOS $REPO"
-                sleep 5s
-                continue
-              fi
-              echo "WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPO; keeping the required status checks it already has"
-              REQUIRED_CONTEXT_LINES="$ALREADY_REQUIRED_CONTEXTS"
-            fi
-            if [ -z "$REQUIRED_CONTEXT_LINES" ] && [ -z "$ALREADY_REQUIRED_CONTEXTS" ]; then
-              echo "NOTICE: $REPO requires no status check and keeps none; its branch protection is left unchanged"
-              sleep 5s
-              continue
-            fi
+            case "$REQUEST_EXIT_CODE" in
+              0) ;;
+              3) sleep 5s; continue ;;
+              *) FAILED_REPOS="$FAILED_REPOS $REPO"; sleep 5s; continue ;;
+            esac
             if [ -z "$REQUIRED_CONTEXT_LINES" ]; then
               REQUIRED_CHECKS_JSON='[]'
             else
