@@ -275,4 +275,55 @@ describe('branch-protection-required-contexts.sh', () => {
       ),
     ).toHaveLength(1);
   });
+
+  test('reads the Actions variable endpoint exactly once for each outcome', () => {
+    const cases: {
+      name: string;
+      response: StubResponse;
+      expectedLines: string[];
+    }[] = [
+      {
+        name: 'value is false',
+        response: { outcome: 'success', body: variableBody('false') },
+        expectedLines: defaultContexts,
+      },
+      {
+        name: 'value is true',
+        response: { outcome: 'success', body: variableBody('true') },
+        expectedLines: repositoryCiContexts,
+      },
+      {
+        name: 'value is pending',
+        response: { outcome: 'success', body: variableBody('pending') },
+        expectedLines: repositoryCiContexts,
+      },
+      {
+        name: 'variable is missing',
+        response: { outcome: 'failure', error: notFoundError },
+        expectedLines: defaultContexts,
+      },
+    ];
+
+    const results = cases.map((testCase) => {
+      const run = runScript([repository], testCase.response);
+      const variableCalls = run.calls.filter((call) =>
+        call.includes(variableEndpoint),
+      );
+      return {
+        name: testCase.name,
+        status: run.status,
+        lines: stdoutLines(run),
+        variableCalls: variableCalls.length,
+      };
+    });
+
+    expect(results).toEqual(
+      cases.map((testCase) => ({
+        name: testCase.name,
+        status: 0,
+        lines: testCase.expectedLines,
+        variableCalls: 1,
+      })),
+    );
+  });
 });
