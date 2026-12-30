@@ -155,7 +155,7 @@ type ContextCase = {
 
 test.each<ContextCase>([
   {
-    name: 'keeps every context already required by branch protection',
+    name: 'prints no context and does not read branch protection when the variable is not true or pending',
     protectionOutcome: 'success',
     protectionBody: JSON.stringify({
       required_status_checks: {
@@ -164,7 +164,7 @@ test.each<ContextCase>([
       },
     }),
     expectedStatus: 0,
-    expectedLines: ['ci', 'custom-check'],
+    expectedLines: [],
   },
   {
     name: 'returns no contexts when protection and configuration are empty',
