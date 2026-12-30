@@ -22,12 +22,7 @@ if VALUE="$(gh api "repos/$REPOSITORY/actions/variables/$VARIABLE_NAME" --jq '.v
     printf '%s\n' "${REPOSITORY_CI_CONTEXTS[@]}"
     exit 0
   fi
-  if RESPONSE="$(gh api "repos/$REPOSITORY/actions/variables/$VARIABLE_NAME" --jq '.' 2>"$STDERR_FILE")"; then
-    if printf '%s' "$RESPONSE" | jq -e 'has("required_status_checks")' >/dev/null 2>&1; then
-      printf '%s\n' "$RESPONSE" | jq -r 'if (.required_status_checks | type) == "object" then ((.required_status_checks.contexts // [])[], (.required_status_checks.checks // [])[].context) else empty end'
-    fi
-    exit 0
-  fi
+  exit 0
 fi
 
 if grep -q 'HTTP 404' "$STDERR_FILE"; then
