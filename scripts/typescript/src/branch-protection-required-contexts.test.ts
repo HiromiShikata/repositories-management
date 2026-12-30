@@ -71,7 +71,11 @@ afterEach(() => {
 const variableBody = (value: string): string =>
   JSON.stringify({ name: variableName, value });
 
-const runScript = (args: string[], response: StubResponse): ScriptRun => {
+const runScript = (
+  args: string[],
+  response: StubResponse,
+  environmentOverrides: NodeJS.ProcessEnv = {},
+): ScriptRun => {
   const workingDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'branch-protection-required-contexts-'),
   );
@@ -94,6 +98,7 @@ const runScript = (args: string[], response: StubResponse): ScriptRun => {
       GH_STUB_OUTCOME: response.outcome,
       GH_STUB_BODY: response.outcome === 'success' ? response.body : '',
       GH_STUB_ERROR: response.outcome === 'failure' ? response.error : '',
+      ...environmentOverrides,
     },
   });
 
@@ -325,5 +330,81 @@ describe('branch-protection-required-contexts.sh', () => {
         variableCalls: 1,
       })),
     );
+  });
+
+  test('keeps existing contexts except umino-job when the variable is false', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'success', body: variableBody('false') },
+      { EXISTING_REQUIRED_CONTEXTS: 'ci\numino-job\ncustom-check' },
+    );
+
+    expect({
+      status: run.status,
+      stdout: run.stdout,
+      variableCalls: run.calls.filter((call) => call.includes(variableEndpoint))
+        .length,
+    }).toEqual({
+      status: 0,
+      stdout: 'ci\ncustom-check\n',
+      variableCalls: 1,
+    });
+  });
+
+  test('prints no contexts for a missing variable when only umino-job exists', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'failure', error: notFoundError },
+      { EXISTING_REQUIRED_CONTEXTS: 'umino-job' },
+    );
+
+    expect({
+      status: run.status,
+      stdout: run.stdout,
+      variableCalls: run.calls.filter((call) => call.includes(variableEndpoint))
+        .length,
+    }).toEqual({
+      status: 0,
+      stdout: '',
+      variableCalls: 1,
+    });
+  });
+
+  test('keeps custom contexts for a missing variable', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'failure', error: notFoundError },
+      { EXISTING_REQUIRED_CONTEXTS: 'custom-check\numino-job' },
+    );
+
+    expect({ status: run.status, stdout: run.stdout }).toEqual({
+      status: 0,
+      stdout: 'custom-check\n',
+    });
+  });
+
+  test('prints ci regardless of existing contexts when the variable is true', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'success', body: variableBody('true') },
+      { EXISTING_REQUIRED_CONTEXTS: 'custom-check' },
+    );
+
+    expect({ status: run.status, stdout: run.stdout }).toEqual({
+      status: 0,
+      stdout: 'ci\n',
+    });
+  });
+
+  test('prints an error and exits 1 when reading the variable fails with HTTP 500', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'failure', error: serverError },
+      { EXISTING_REQUIRED_CONTEXTS: 'umino-job' },
+    );
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('ERROR');
   });
 });
