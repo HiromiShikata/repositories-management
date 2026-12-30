@@ -1506,7 +1506,40 @@ describe('repository-config required contexts per repository variable', () => {
     );
   });
 
-  test('a repository whose variable read fails and which already requires ci gets no write, is warned and listed as failed', () => {
+  test('a missing variable and no existing protection produces no write and the no-context NOTICE', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [repositoryWithUnreadableVariable],
+      repositoryVariables: {},
+      alreadyRequiredContexts: [],
+    });
+    expect(writeRequests(result)).toEqual([]);
+    expect(result.output).toContain(
+      `NOTICE: ${repositoryWithUnreadableVariable.name} requires no status check and keeps none; its branch protection is left unchanged`,
+    );
+    expect(result.output).not.toContain(
+      'could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable',
+    );
+  });
+
+  test('a non-404 variable read failure without ci writes existing contexts minus umino-job', () => {
+    const result = runStepScriptsExpectingSuccess({
+      stepNames: [helperStepName, branchProtectionStepName],
+      repositories: [repositoryWithUnreadableVariable],
+      repositoryVariables: {
+        [repositoryWithUnreadableVariable.name]: { status: 'error' },
+      },
+      alreadyRequiredContexts: ['umino-job', 'custom-check'],
+    });
+    expect(writeRequests(result).map((request) => request.url)).toEqual([
+      protectionUrl(repositoryWithUnreadableVariable.name, 'main'),
+    ]);
+    expect(sentBranchProtectionBodies(result)).toEqual([
+      branchProtectionPayloadWithContexts(['custom-check']),
+    ]);
+  });
+
+  test('a non-404 variable read failure while ci is required gets no write and is listed as failed', () => {
     const result = runStepScriptsExpectingFailure({
       stepNames: [helperStepName, branchProtectionStepName],
       repositories: [repositoryWithUnreadableVariable],
@@ -1516,8 +1549,8 @@ describe('repository-config required contexts per repository variable', () => {
       alreadyRequiredContexts: repositoryCiContexts,
     });
     expect(writeRequests(result)).toEqual([]);
-    expect(result.output).toContain(
-      `WARNING: could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of ${repositoryWithUnreadableVariable.name}, and it already requires the ci status check, so it is not reconfigured`,
+    expect(result.output).not.toContain(
+      'it already requires the ci status check',
     );
     expect(result.output).toContain(
       `  - ${repositoryWithUnreadableVariable.name}`,
@@ -1588,218 +1621,216 @@ describe('repository-config required contexts per repository variable', () => {
       ),
     ).toEqual([]);
   });
-const fallbackBranchName = 'main';
+  const fallbackBranchName = 'main';
 
-const requiredStatusChecksUrl = (
-  repositoryName: string,
-  branchName: string,
-): string =>
-  `${protectionUrl(repositoryName, branchName)}/required_status_checks`;
+  const requiredStatusChecksUrl = (
+    repositoryName: string,
+    branchName: string,
+  ): string =>
+    `${protectionUrl(repositoryName, branchName)}/required_status_checks`;
 
-const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => {
-  const checks = contexts.map((context) => ({
-    context,
-    app_id: defaultRequiredStatusChecks[0].app_id,
-  }));
-  return branchProtectionPayloadFromScript('required-status-checks', checks);
-};
+  const requiredStatusChecksFallbackPayload = (contexts: string[]): unknown => {
+    const checks = contexts.map((context) => ({
+      context,
+      app_id: defaultRequiredStatusChecks[0].app_id,
+    }));
+    return branchProtectionPayloadFromScript('required-status-checks', checks);
+  };
 
-const onlyRequiredStatusChecksWarningLines = (
-  output: string,
-  repositoryName: string,
-): string[] =>
-  output
-    .split('\n')
-    .filter(
-      (line) =>
-        line.startsWith('WARNING:') &&
-        line.includes(repositoryName) &&
-        /\bonly\b/.test(line) &&
-        line.includes('required status checks') &&
-        /\bupdated\b/.test(line),
-    );
+  const onlyRequiredStatusChecksWarningLines = (
+    output: string,
+    repositoryName: string,
+  ): string[] =>
+    output
+      .split('\n')
+      .filter(
+        (line) =>
+          line.startsWith('WARNING:') &&
+          line.includes(repositoryName) &&
+          /\bonly\b/.test(line) &&
+          line.includes('required status checks') &&
+          /\bupdated\b/.test(line),
+      );
 
-type FallbackScenario = Omit<StepRunRequest, 'stepNames' | 'repositories'>;
+  type FallbackScenario = Omit<StepRunRequest, 'stepNames' | 'repositories'>;
 
-type FallbackCase = {
-  description: string;
-  repository: RepositoryListEntry;
-  succeeding: FallbackScenario;
-  putFails: FallbackScenario;
-  putAndPatchFail: FallbackScenario;
-  expectedContexts: string[];
-  fallbackApplies: boolean;
-};
+  type FallbackCase = {
+    description: string;
+    repository: RepositoryListEntry;
+    succeeding: FallbackScenario;
+    putFails: FallbackScenario;
+    putAndPatchFail: FallbackScenario;
+    expectedContexts: string[];
+    fallbackApplies: boolean;
+  };
 
-const ciVariableScenario: FallbackScenario = {
-  repositoryVariables: {
-    [repositoryWithCiVariable.name]: ciVariableEnabled,
-  },
-  unprotectedRepositories: [repositoryWithCiVariable.name],
-  openPullRequestCheckRuns: {
-    [repositoryWithCiVariable.name]: [['ci', 'umino-job']],
-  },
-};
-
-const fallbackCases: FallbackCase[] = [
-  {
-    description: 'a repository on the default required status check contexts',
-    repository: mainDefaultBranchRepository,
-    succeeding: {},
-    putFails: {
-      serverErrorRepositories: [mainDefaultBranchRepository.name],
-      serverErrorMethods: ['PUT'],
+  const ciVariableScenario: FallbackScenario = {
+    repositoryVariables: {
+      [repositoryWithCiVariable.name]: ciVariableEnabled,
     },
-    putAndPatchFail: {
-      serverErrorRepositories: [mainDefaultBranchRepository.name],
-      serverErrorMethods: ['PUT', 'PATCH'],
+    unprotectedRepositories: [repositoryWithCiVariable.name],
+    openPullRequestCheckRuns: {
+      [repositoryWithCiVariable.name]: [['ci', 'umino-job']],
     },
-    expectedContexts: requiredStatusCheckContexts,
-    fallbackApplies: false,
-  },
-  {
-    description:
-      'a repository whose PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable is true',
-    repository: repositoryWithCiVariable,
-    succeeding: ciVariableScenario,
-    putFails: {
-      ...ciVariableScenario,
-      serverErrorRepositories: [repositoryWithCiVariable.name],
-      serverErrorMethods: ['PUT'],
-    },
-    putAndPatchFail: {
-      ...ciVariableScenario,
-      serverErrorRepositories: [repositoryWithCiVariable.name],
-      serverErrorMethods: ['PUT', 'PATCH'],
-    },
-    expectedContexts: repositoryCiContexts,
-    fallbackApplies: true,
-  },
-  {
-    description:
-      'a private repository that is not a fork, whose protection update is refused with the plan restriction, which is not a permanent refusal for it',
-    repository: privateNonForkRepository,
-    succeeding: {},
-    putFails: {
-      planGatedPutRepositories: [privateNonForkRepository.name],
-    },
-    putAndPatchFail: {
-      planGatedPutRepositories: [privateNonForkRepository.name],
-      serverErrorRepositories: [privateNonForkRepository.name],
-      serverErrorMethods: ['PATCH'],
-    },
-    expectedContexts: requiredStatusCheckContexts,
-    fallbackApplies: false,
-  },
-];
+  };
 
-const fallbackApplyingCases = fallbackCases.filter(
-  (fallbackCase) => fallbackCase.fallbackApplies,
-);
+  const fallbackCases: FallbackCase[] = [
+    {
+      description: 'a repository on the default required status check contexts',
+      repository: mainDefaultBranchRepository,
+      succeeding: {},
+      putFails: {
+        serverErrorRepositories: [mainDefaultBranchRepository.name],
+        serverErrorMethods: ['PUT'],
+      },
+      putAndPatchFail: {
+        serverErrorRepositories: [mainDefaultBranchRepository.name],
+        serverErrorMethods: ['PUT', 'PATCH'],
+      },
+      expectedContexts: requiredStatusCheckContexts,
+      fallbackApplies: false,
+    },
+    {
+      description:
+        'a repository whose PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable is true',
+      repository: repositoryWithCiVariable,
+      succeeding: ciVariableScenario,
+      putFails: {
+        ...ciVariableScenario,
+        serverErrorRepositories: [repositoryWithCiVariable.name],
+        serverErrorMethods: ['PUT'],
+      },
+      putAndPatchFail: {
+        ...ciVariableScenario,
+        serverErrorRepositories: [repositoryWithCiVariable.name],
+        serverErrorMethods: ['PUT', 'PATCH'],
+      },
+      expectedContexts: repositoryCiContexts,
+      fallbackApplies: true,
+    },
+    {
+      description:
+        'a private repository that is not a fork, whose protection update is refused with the plan restriction, which is not a permanent refusal for it',
+      repository: privateNonForkRepository,
+      succeeding: {},
+      putFails: {
+        planGatedPutRepositories: [privateNonForkRepository.name],
+      },
+      putAndPatchFail: {
+        planGatedPutRepositories: [privateNonForkRepository.name],
+        serverErrorRepositories: [privateNonForkRepository.name],
+        serverErrorMethods: ['PATCH'],
+      },
+      expectedContexts: requiredStatusCheckContexts,
+      fallbackApplies: false,
+    },
+  ];
 
-describe('repository-config required status checks fallback when the protection update fails', () => {
-  test('a failed protection update of a repository whose required contexts include ci is followed by a required status checks PATCH with strict false and the repository contexts', () => {
-    for (const fallbackCase of fallbackApplyingCases) {
-      const repositoryName = fallbackCase.repository.name;
-      const result = runStepScriptsExpectingSuccess({
-        stepNames: [helperStepName, branchProtectionStepName],
-        repositories: [fallbackCase.repository],
-        ...fallbackCase.putFails,
-      });
-      const writes = writeRequests(result);
-      expect({
-        case: fallbackCase.description,
-        requests: writes.map((request) => `${request.method} ${request.url}`),
-      }).toEqual({
-        case: fallbackCase.description,
-        requests: [
-          `PUT ${protectionUrl(repositoryName, fallbackBranchName)}`,
-          `PATCH ${requiredStatusChecksUrl(repositoryName, fallbackBranchName)}`,
-        ],
-      });
-      const patch = writes[1];
-      expect({
-        case: fallbackCase.description,
-        authorization: patch.authorization,
-        payload: requestPayload(patch),
-      }).toEqual({
-        case: fallbackCase.description,
-        authorization: `token ${appTokenCredential}`,
-        payload: requiredStatusChecksFallbackPayload(
-          fallbackCase.expectedContexts,
-        ),
-      });
-    }
+  const fallbackApplyingCases = fallbackCases.filter(
+    (fallbackCase) => fallbackCase.fallbackApplies,
+  );
+
+  describe('repository-config required status checks fallback when the protection update fails', () => {
+    test('a failed protection update of a repository whose required contexts include ci is followed by a required status checks PATCH with strict false and the repository contexts', () => {
+      for (const fallbackCase of fallbackApplyingCases) {
+        const repositoryName = fallbackCase.repository.name;
+        const result = runStepScriptsExpectingSuccess({
+          stepNames: [helperStepName, branchProtectionStepName],
+          repositories: [fallbackCase.repository],
+          ...fallbackCase.putFails,
+        });
+        const writes = writeRequests(result);
+        expect({
+          case: fallbackCase.description,
+          requests: writes.map((request) => `${request.method} ${request.url}`),
+        }).toEqual({
+          case: fallbackCase.description,
+          requests: [
+            `PUT ${protectionUrl(repositoryName, fallbackBranchName)}`,
+            `PATCH ${requiredStatusChecksUrl(repositoryName, fallbackBranchName)}`,
+          ],
+        });
+        const patch = writes[1];
+        expect({
+          case: fallbackCase.description,
+          authorization: patch.authorization,
+          payload: requestPayload(patch),
+        }).toEqual({
+          case: fallbackCase.description,
+          authorization: `token ${appTokenCredential}`,
+          payload: requiredStatusChecksFallbackPayload(
+            fallbackCase.expectedContexts,
+          ),
+        });
+      }
+    });
+
+    test('a successful required status checks PATCH counts the repository as configured and warns that only its required status checks were updated', () => {
+      for (const fallbackCase of fallbackApplyingCases) {
+        const repositoryName = fallbackCase.repository.name;
+        const result = runStepScriptsExpectingSuccess({
+          stepNames: [helperStepName, branchProtectionStepName],
+          repositories: [fallbackCase.repository],
+          ...fallbackCase.putFails,
+        });
+        expect({
+          case: fallbackCase.description,
+          onlyRequiredStatusChecksWarningCount:
+            onlyRequiredStatusChecksWarningLines(result.output, repositoryName)
+              .length,
+          listedAsFailed: result.output.includes(`  - ${repositoryName}`),
+          configured: result.output.includes(
+            'Configured 1 of 1 repositories for branch protection',
+          ),
+        }).toEqual({
+          case: fallbackCase.description,
+          onlyRequiredStatusChecksWarningCount: 1,
+          listedAsFailed: false,
+          configured: true,
+        });
+      }
+    });
+
+    test('a required status checks PATCH that also fails lists the repository as failed exactly as a failed protection update is listed today', () => {
+      for (const fallbackCase of fallbackApplyingCases) {
+        const repositoryName = fallbackCase.repository.name;
+        const result = runStepScriptsExpectingFailure({
+          stepNames: [helperStepName, branchProtectionStepName],
+          repositories: [fallbackCase.repository],
+          ...fallbackCase.putAndPatchFail,
+        });
+        expect({
+          case: fallbackCase.description,
+          requests: writeRequests(result).map(
+            (request) => `${request.method} ${request.url}`,
+          ),
+        }).toEqual({
+          case: fallbackCase.description,
+          requests: [
+            `PUT ${protectionUrl(repositoryName, fallbackBranchName)}`,
+            `PATCH ${requiredStatusChecksUrl(repositoryName, fallbackBranchName)}`,
+          ],
+        });
+        expect({
+          case: fallbackCase.description,
+          failedUpdateWarning: result.output.includes(
+            `WARNING: failed to update branch protection for ${repositoryName}; continuing with the remaining repositories`,
+          ),
+          requiredContextsWarning: result.output.includes(
+            `WARNING: ${repositoryName} must report every required status check context: ${fallbackCase.expectedContexts.join(', ')}`,
+          ),
+          listedAsFailed: result.output.includes(`  - ${repositoryName}`),
+          onlyRequiredStatusChecksWarningCount:
+            onlyRequiredStatusChecksWarningLines(result.output, repositoryName)
+              .length,
+        }).toEqual({
+          case: fallbackCase.description,
+          failedUpdateWarning: true,
+          requiredContextsWarning: true,
+          listedAsFailed: true,
+          onlyRequiredStatusChecksWarningCount: 0,
+        });
+      }
+    });
   });
-
-  test('a successful required status checks PATCH counts the repository as configured and warns that only its required status checks were updated', () => {
-    for (const fallbackCase of fallbackApplyingCases) {
-      const repositoryName = fallbackCase.repository.name;
-      const result = runStepScriptsExpectingSuccess({
-        stepNames: [helperStepName, branchProtectionStepName],
-        repositories: [fallbackCase.repository],
-        ...fallbackCase.putFails,
-      });
-      expect({
-        case: fallbackCase.description,
-        onlyRequiredStatusChecksWarningCount:
-          onlyRequiredStatusChecksWarningLines(result.output, repositoryName)
-            .length,
-        listedAsFailed: result.output.includes(`  - ${repositoryName}`),
-        configured: result.output.includes(
-          'Configured 1 of 1 repositories for branch protection',
-        ),
-      }).toEqual({
-        case: fallbackCase.description,
-        onlyRequiredStatusChecksWarningCount: 1,
-        listedAsFailed: false,
-        configured: true,
-      });
-    }
-  });
-
-  test('a required status checks PATCH that also fails lists the repository as failed exactly as a failed protection update is listed today', () => {
-    for (const fallbackCase of fallbackApplyingCases) {
-      const repositoryName = fallbackCase.repository.name;
-      const result = runStepScriptsExpectingFailure({
-        stepNames: [helperStepName, branchProtectionStepName],
-        repositories: [fallbackCase.repository],
-        ...fallbackCase.putAndPatchFail,
-      });
-      expect({
-        case: fallbackCase.description,
-        requests: writeRequests(result).map(
-          (request) => `${request.method} ${request.url}`,
-        ),
-      }).toEqual({
-        case: fallbackCase.description,
-        requests: [
-          `PUT ${protectionUrl(repositoryName, fallbackBranchName)}`,
-          `PATCH ${requiredStatusChecksUrl(repositoryName, fallbackBranchName)}`,
-        ],
-      });
-      expect({
-        case: fallbackCase.description,
-        failedUpdateWarning: result.output.includes(
-          `WARNING: failed to update branch protection for ${repositoryName}; continuing with the remaining repositories`,
-        ),
-        requiredContextsWarning: result.output.includes(
-          `WARNING: ${repositoryName} must report every required status check context: ${fallbackCase.expectedContexts.join(', ')}`,
-        ),
-        listedAsFailed: result.output.includes(`  - ${repositoryName}`),
-        onlyRequiredStatusChecksWarningCount:
-          onlyRequiredStatusChecksWarningLines(result.output, repositoryName)
-            .length,
-      }).toEqual({
-        case: fallbackCase.description,
-        failedUpdateWarning: true,
-        requiredContextsWarning: true,
-        listedAsFailed: true,
-        onlyRequiredStatusChecksWarningCount: 0,
-      });
-    }
-  });
-
-});
-
 });

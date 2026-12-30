@@ -181,7 +181,7 @@ describe('branch-protection-required-contexts.sh', () => {
     );
   });
 
-  test('treats a missing variable (HTTP 404) as the default contexts and exits 0', () => {
+  test('treats a missing variable (HTTP 404) as no additional contexts and exits 0', () => {
     const run = runScript([repository], {
       outcome: 'failure',
       error: notFoundError,
@@ -396,15 +396,87 @@ describe('branch-protection-required-contexts.sh', () => {
     });
   });
 
-  test('prints an error and exits 1 when reading the variable fails with HTTP 500', () => {
+  test('exits 4 with a WARNING and no stdout when a read failure occurs while ci is required', () => {
     const run = runScript(
       [repository],
       { outcome: 'failure', error: serverError },
-      { EXISTING_REQUIRED_CONTEXTS: 'umino-job' },
+      { EXISTING_REQUIRED_CONTEXTS: 'ci\ncustom-check' },
     );
 
-    expect(run.status).toBe(1);
+    expect(run.status).toBe(4);
     expect(run.stdout).toBe('');
-    expect(run.stderr).toContain('ERROR');
+    expect(run.stderr).toMatch(/^WARNING:/m);
+  });
+
+  test('removes umino-job and exits 0 when a non-404 read failure occurs without ci', () => {
+    const run = runScript(
+      [repository],
+      { outcome: 'failure', error: serverError },
+      { EXISTING_REQUIRED_CONTEXTS: 'umino-job\ncustom-check' },
+    );
+
+    expect({ status: run.status, stdout: run.stdout }).toEqual({
+      status: 0,
+      stdout: 'custom-check\n',
+    });
+  });
+
+  test('exits 3 with a NOTICE whenever the resulting contexts are empty and none existed', () => {
+    const cases: { name: string; response: StubResponse }[] = [
+      {
+        name: 'variable is false',
+        response: { outcome: 'success', body: variableBody('false') },
+      },
+      {
+        name: 'variable is another value',
+        response: { outcome: 'success', body: variableBody('unexpected') },
+      },
+      {
+        name: 'variable is missing',
+        response: { outcome: 'failure', error: notFoundError },
+      },
+      {
+        name: 'variable read fails for a non-404 reason',
+        response: { outcome: 'failure', error: serverError },
+      },
+    ];
+
+    const results = cases.map((testCase) => {
+      const run = runScript([repository], testCase.response);
+      return {
+        name: testCase.name,
+        status: run.status,
+        stdout: run.stdout,
+        hasNotice: /^NOTICE:/m.test(run.stderr),
+      };
+    });
+
+    expect(results).toEqual(
+      cases.map((testCase) => ({
+        name: testCase.name,
+        status: 3,
+        stdout: '',
+        hasNotice: true,
+      })),
+    );
+  });
+
+  test('never emits umino-job in stdout on any variable outcome', () => {
+    const cases: StubResponse[] = [
+      { outcome: 'success', body: variableBody('true') },
+      { outcome: 'success', body: variableBody('false') },
+      { outcome: 'success', body: variableBody('pending') },
+      { outcome: 'failure', error: notFoundError },
+      { outcome: 'failure', error: serverError },
+    ];
+
+    const outputs = cases.map(
+      (response) =>
+        runScript([repository], response, {
+          EXISTING_REQUIRED_CONTEXTS: 'umino-job\ncustom-check',
+        }).stdout,
+    );
+
+    expect(outputs.every((stdout) => !stdout.includes('umino-job'))).toBe(true);
   });
 });
