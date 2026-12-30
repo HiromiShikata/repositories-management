@@ -28,8 +28,8 @@ fi
 if ! CONTEXTS="$(gh api "repos/$REPOSITORY/branches/$DEFAULT_BRANCH/protection/required_status_checks" --jq '.contexts[]')"; then
   exit 1
 fi
-if ! printf '%s\n' "$CONTEXTS" | grep -Fxq 'ci' || ! printf '%s\n' "$CONTEXTS" | grep -Fxq 'umino-job'; then
-  echo "WARNING: leaving the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPOSITORY pending because its required status checks do not contain both ci and umino-job" >&2
+if ! printf '%s\n' "$CONTEXTS" | grep -Fxq 'ci'; then
+  echo "WARNING: leaving the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable of $REPOSITORY pending because its required status checks do not contain ci" >&2
   exit 1
 fi
 
