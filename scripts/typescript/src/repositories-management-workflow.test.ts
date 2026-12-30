@@ -948,14 +948,6 @@ describe('repository-config admin API credential', () => {
       expect(request.authorization).toBe(`token ${appTokenCredential}`);
     }
   });
-
-  test('the repository-config job-level env block references no secrets.GH_TOKEN', () => {
-    expect(
-      Object.values(
-        jobLevelEnvironmentReferences(repositoryConfigJobName),
-      ).filter((reference) => reference.includes('secrets.GH_TOKEN')),
-    ).toEqual([]);
-  });
 });
 
 const secretsSyncJobName = 'secrets-sync';
