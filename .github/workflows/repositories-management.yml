@@ -408,6 +408,11 @@ jobs:
               REQUIRED_CONTEXT_LINES="$ALREADY_REQUIRED_CONTEXTS"
             fi
             if [ -z "$REQUIRED_CONTEXT_LINES" ]; then
+              echo "NOTICE: $REPO requires no status check and keeps none; its branch protection is left unchanged"
+              sleep 5s
+              continue
+            fi
+            if [ -z "$REQUIRED_CONTEXT_LINES" ]; then
               REQUIRED_CHECKS_JSON='[]'
             else
               mapfile -t REQUIRED_CONTEXT_ARGS <<< "$REQUIRED_CONTEXT_LINES"
