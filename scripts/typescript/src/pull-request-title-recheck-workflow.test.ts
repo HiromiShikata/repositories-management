@@ -93,7 +93,7 @@ describe('pull-request-title-recheck.yml', () => {
       expect(
         evaluateJobCondition({
           actor: 'HiromiShikata',
-          repository: 'HiromiShikata/umino-corporait-operation',
+          repository: 'HiromiShikata/example-repository',
           ...overrides,
         }),
       ).toBe(expected);
