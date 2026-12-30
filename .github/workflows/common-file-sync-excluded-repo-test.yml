@@ -1,0 +1,29 @@
+name: Common file sync exclusion test
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/common-file-sync-excluded-repo*.sh'
+      - '.github/workflows/common-file-sync-excluded-repo-test.yml'
+
+concurrency:
+  group: common-file-sync-excluded-repo-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run the sync exclusion test
+        run: scripts/common-file-sync-excluded-repo.test.sh
