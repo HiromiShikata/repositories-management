@@ -1509,13 +1509,29 @@ describe('repository-config required contexts per repository variable', () => {
   test('a missing variable and no existing protection produces no write and the no-context NOTICE', () => {
     const result = runStepScriptsExpectingSuccess({
       stepNames: [helperStepName, branchProtectionStepName],
-      repositories: [repositoryWithUnreadableVariable],
-      repositoryVariables: {},
+      repositories: [
+        repositoryWithUnreadableVariable,
+        repositoryWithCiVariable,
+      ],
+      repositoryVariables: {
+        [repositoryWithCiVariable.name]: ciVariableEnabled,
+      },
       alreadyRequiredContexts: [],
+      unprotectedRepositories: [repositoryWithCiVariable.name],
+      openPullRequestCheckRuns: {
+        [repositoryWithCiVariable.name]: [['ci']],
+      },
     });
-    expect(writeRequests(result)).toEqual([]);
+    expect(writeRequests(result).map((request) => request.url)).toEqual([
+      protectionUrl(repositoryWithCiVariable.name, 'main'),
+    ]);
+    expect(
+      writeRequests(result).some((request) =>
+        request.url.includes(repositoryWithUnreadableVariable.name),
+      ),
+    ).toBe(false);
     expect(result.output).toContain(
-      `NOTICE: ${repositoryWithUnreadableVariable.name} requires no status check and keeps none; its branch protection is left unchanged`,
+      `NOTICE: ${organizationName}/${repositoryWithUnreadableVariable.name} requires no status check and keeps none; its branch protection is left unchanged`,
     );
     expect(result.output).not.toContain(
       'could not read the PULL_REQUEST_CHECKS_IN_REPOSITORY_CI variable',
@@ -1549,9 +1565,7 @@ describe('repository-config required contexts per repository variable', () => {
       alreadyRequiredContexts: repositoryCiContexts,
     });
     expect(writeRequests(result)).toEqual([]);
-    expect(result.output).not.toContain(
-      'it already requires the ci status check',
-    );
+    expect(result.output).toContain('it already requires the ci status check');
     expect(result.output).toContain(
       `  - ${repositoryWithUnreadableVariable.name}`,
     );

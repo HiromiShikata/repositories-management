@@ -108,7 +108,7 @@ test.each<ContextCase>([
         checks: [],
       },
     }),
-    expectedStatus: 0,
+    expectedStatus: 3,
     expectedLines: [],
   },
   {
@@ -117,7 +117,7 @@ test.each<ContextCase>([
     protectionBody: JSON.stringify({
       required_status_checks: { contexts: [], checks: [] },
     }),
-    expectedStatus: 0,
+    expectedStatus: 3,
     expectedLines: [],
   },
 ])('$name', (testCase) => {

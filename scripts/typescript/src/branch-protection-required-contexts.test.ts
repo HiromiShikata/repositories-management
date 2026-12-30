@@ -117,7 +117,7 @@ const stdoutLines = (run: ScriptRun): string[] =>
   run.stdout.split('\n').filter((line) => line.length > 0);
 
 describe('branch-protection-required-contexts.sh', () => {
-  test('prints the required contexts for each variable value, exiting 0', () => {
+  test('prints required contexts, exiting 3 only for an empty result with no existing contexts', () => {
     const cases: {
       name: string;
       value: string;
@@ -175,20 +175,20 @@ describe('branch-protection-required-contexts.sh', () => {
     expect(results).toEqual(
       cases.map((testCase) => ({
         name: testCase.name,
-        status: 0,
+        status: testCase.expectedLines.length === 0 ? 3 : 0,
         lines: testCase.expectedLines,
       })),
     );
   });
 
-  test('treats a missing variable (HTTP 404) as no additional contexts and exits 0', () => {
+  test('treats a missing variable (HTTP 404) as no additional contexts and exits 3 when none exist', () => {
     const run = runScript([repository], {
       outcome: 'failure',
       error: notFoundError,
     });
 
     expect({ status: run.status, lines: stdoutLines(run) }).toEqual({
-      status: 0,
+      status: 3,
       lines: defaultContexts,
     });
   });
@@ -281,7 +281,7 @@ describe('branch-protection-required-contexts.sh', () => {
     ).toHaveLength(1);
   });
 
-  test('reads the Actions variable endpoint exactly once for each outcome', () => {
+  test('reads the Actions variable endpoint once, exiting 3 for an empty result with no existing contexts', () => {
     const cases: {
       name: string;
       response: StubResponse;
@@ -325,7 +325,7 @@ describe('branch-protection-required-contexts.sh', () => {
     expect(results).toEqual(
       cases.map((testCase) => ({
         name: testCase.name,
-        status: 0,
+        status: testCase.expectedLines.length === 0 ? 3 : 0,
         lines: testCase.expectedLines,
         variableCalls: 1,
       })),
