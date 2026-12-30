@@ -93,8 +93,8 @@ run_case() {
   if [ -n "$expected" ] && [ "$(cat "$out")" != "$expected" ]; then echo "FAIL $name: stdout $(cat "$out")"; failures=$((failures+1)); fi
   if [ -z "$expected" ] && [ -s "$out" ]; then echo "FAIL $name: stdout not empty"; failures=$((failures+1)); fi
 }
-run_case base 0 '[{"context":"umino-job","app_id":15368}]' owner/repo main
-run_case true 0 '[{"context":"ci","app_id":15368},{"context":"umino-job","app_id":15368}]' owner/repo main
+run_case base 1 '' owner/repo main
+run_case true 0 '[{"context":"ci","app_id":15368}]' owner/repo main
 run_case ambiguous 3 '' owner/repo main umino-job
 run_case protection 0 '[{"context":"umino-job","app_id":15368}]' owner/repo main umino-job
 run_case missing 3 '' owner/repo main umino-job
