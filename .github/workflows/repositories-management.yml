@@ -56,6 +56,8 @@ jobs:
   update-repos:
     needs: distribution-gate
     if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
+    outputs:
+      unreadable_variables: ${{ steps.sync-files.outputs.unreadable_variables }}
     runs-on: ubuntu-latest
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -80,6 +82,7 @@ jobs:
         run: |
           gh api installation/repositories --jq '"App installation repositories visible: \(.total_count)"'
       - name: Sync Files to All repositories
+        id: sync-files
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -197,6 +200,9 @@ jobs:
             rm -rf $REPO
             sleep 10s
           done
+          if [ "$DISTRIBUTION_FILTER_STATUS" -eq 1 ]; then
+            echo "unreadable_variables=true" >> "$GITHUB_OUTPUT"
+          fi
           exit "$DISTRIBUTION_FILTER_STATUS"
       - name: Approve synced pull requests
         if: ${{ !cancelled() }}
@@ -342,7 +348,7 @@ jobs:
 
   repository-config:
     needs: [distribution-gate, update-repos]
-    if: ${{ needs.distribution-gate.outputs.distribute == 'true' }}
+    if: ${{ always() && !cancelled() && needs.distribution-gate.result == 'success' && needs.distribution-gate.outputs.distribute == 'true' && (needs.update-repos.result == 'success' || (needs.update-repos.result == 'failure' && needs.update-repos.outputs.unreadable_variables == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
