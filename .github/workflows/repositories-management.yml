@@ -85,6 +85,9 @@ jobs:
         run: |
           ORG_NAME="${{ env.ORG_NAME }}"
           REPO_LIST=$(GH_TOKEN="$APP_TOKEN" gh repo list $ORG_NAME --limit 1000 --json name,isArchived | jq -r '.[] | select(.isArchived == false) | .name')
+          DISTRIBUTION_FILTER_STATUS=0
+          FILTERED_REPO_LIST=$(printf '%s\n' "$REPO_LIST" | GH_TOKEN="$APP_TOKEN" "$GITHUB_WORKSPACE/scripts/common-files-distribution-targets.sh" "$ORG_NAME") || DISTRIBUTION_FILTER_STATUS=$?
+          REPO_LIST="$FILTERED_REPO_LIST"
           FILES_TO_SYNC=(
             ".github/workflows/umino-project.yml"
             ".github/workflows/pull-request-title-recheck.yml"
@@ -194,6 +197,7 @@ jobs:
             rm -rf $REPO
             sleep 10s
           done
+          exit "$DISTRIBUTION_FILTER_STATUS"
       - name: Approve synced pull requests
         if: ${{ !cancelled() }}
         env:
