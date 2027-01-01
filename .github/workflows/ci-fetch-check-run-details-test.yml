@@ -1,0 +1,31 @@
+name: CI Fetch Check Run Details Test
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci-fetch-check-run-details.sh'
+      - 'scripts/ci-fetch-check-run-details.test.sh'
+      - 'scripts/ci-failure-default-branch-upsert-issue.sh'
+      - 'scripts/test-fixtures/ci-fetch-check-run-details/**'
+      - '.github/workflows/ci-failure-issue-creator.yml'
+      - '.github/workflows/ci-fetch-check-run-details-test.yml'
+
+concurrency:
+  group: ci-fetch-check-run-details-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run CI failure notification script tests
+        run: scripts/ci-fetch-check-run-details.test.sh

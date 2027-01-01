@@ -1,0 +1,501 @@
+{
+  "total_count": 0,
+  "jobs": [
+    {
+      "id": 164136481167,
+      "run_id": 53009803818,
+      "workflow_name": "CodeQL Advanced",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53009803818",
+      "run_attempt": 1,
+      "node_id": "CR_kwDONMm6g88AAAAmN0vxjw",
+      "head_sha": "3298a525174f0bceda4ec4f1a7f5d5e1d48f57df",
+      "url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/jobs/164136481167",
+      "html_url": "https://github.com/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53009803818/job/164136481167",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-31T17:37:24Z",
+      "started_at": "2026-12-31T17:39:09Z",
+      "completed_at": "2026-12-31T17:46:14Z",
+      "name": "Analyze (javascript-typescript)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-31T17:39:09Z",
+          "completed_at": "2026-12-31T17:39:10Z"
+        },
+        {
+          "name": "Pre Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-31T17:39:10Z",
+          "completed_at": "2026-12-31T17:39:16Z"
+        },
+        {
+          "name": "Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-31T17:39:16Z",
+          "completed_at": "2026-12-31T17:39:16Z"
+        },
+        {
+          "name": "Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-31T17:39:16Z",
+          "completed_at": "2026-12-31T17:39:18Z"
+        },
+        {
+          "name": "Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-31T17:39:18Z",
+          "completed_at": "2026-12-31T17:39:25Z"
+        },
+        {
+          "name": "Run manual build steps",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-31T17:39:25Z",
+          "completed_at": "2026-12-31T17:39:25Z"
+        },
+        {
+          "name": "Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "cancelled",
+          "number": 7,
+          "started_at": "2026-12-31T17:39:25Z",
+          "completed_at": "2026-12-31T17:46:09Z"
+        },
+        {
+          "name": "Post Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-31T17:46:09Z",
+          "completed_at": "2026-12-31T17:46:09Z"
+        },
+        {
+          "name": "Post Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-31T17:46:09Z",
+          "completed_at": "2026-12-31T17:46:11Z"
+        },
+        {
+          "name": "Post Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-31T17:46:11Z",
+          "completed_at": "2026-12-31T17:46:11Z"
+        },
+        {
+          "name": "Post Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-31T17:46:11Z",
+          "completed_at": "2026-12-31T17:46:13Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-31T17:46:13Z",
+          "completed_at": "2026-12-31T17:46:13Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/check-runs/164136481167",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1001415120,
+      "runner_name": "GitHub Actions 1001415120",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 164136481476,
+      "run_id": 53009803818,
+      "workflow_name": "CodeQL Advanced",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53009803818",
+      "run_attempt": 1,
+      "node_id": "CR_kwDONMm6g88AAAAmN0vyxA",
+      "head_sha": "3298a525174f0bceda4ec4f1a7f5d5e1d48f57df",
+      "url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/jobs/164136481476",
+      "html_url": "https://github.com/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53009803818/job/164136481476",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-31T17:37:24Z",
+      "started_at": "2026-12-31T17:39:38Z",
+      "completed_at": "2026-12-31T17:40:29Z",
+      "name": "Analyze (actions)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-31T17:39:39Z",
+          "completed_at": "2026-12-31T17:39:41Z"
+        },
+        {
+          "name": "Pre Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-31T17:39:41Z",
+          "completed_at": "2026-12-31T17:39:44Z"
+        },
+        {
+          "name": "Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-31T17:39:44Z",
+          "completed_at": "2026-12-31T17:39:44Z"
+        },
+        {
+          "name": "Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-31T17:39:44Z",
+          "completed_at": "2026-12-31T17:39:46Z"
+        },
+        {
+          "name": "Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-31T17:39:46Z",
+          "completed_at": "2026-12-31T17:40:01Z"
+        },
+        {
+          "name": "Run manual build steps",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-31T17:40:01Z",
+          "completed_at": "2026-12-31T17:40:01Z"
+        },
+        {
+          "name": "Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-31T17:40:01Z",
+          "completed_at": "2026-12-31T17:40:24Z"
+        },
+        {
+          "name": "Post Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-31T17:40:24Z",
+          "completed_at": "2026-12-31T17:40:24Z"
+        },
+        {
+          "name": "Post Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-31T17:40:24Z",
+          "completed_at": "2026-12-31T17:40:25Z"
+        },
+        {
+          "name": "Post Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-31T17:40:25Z",
+          "completed_at": "2026-12-31T17:40:25Z"
+        },
+        {
+          "name": "Post Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-31T17:40:25Z",
+          "completed_at": "2026-12-31T17:40:26Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-31T17:40:26Z",
+          "completed_at": "2026-12-31T17:40:26Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/check-runs/164136481476",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1001415125,
+      "runner_name": "GitHub Actions 1001415125",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 164366983426,
+      "run_id": 53079925782,
+      "workflow_name": "CodeQL Advanced",
+      "head_branch": "i39436-statuschange-item-ids",
+      "run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53079925782",
+      "run_attempt": 1,
+      "node_id": "CR_kwDONMm6g88AAAAmRQkhAg",
+      "head_sha": "0ab2e7411dc72a8c5ea0848a4a7c09547be5ebce",
+      "url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/jobs/164366983426",
+      "html_url": "https://github.com/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53079925782/job/164366983426",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2027-01-01T03:06:05Z",
+      "started_at": "2027-01-01T03:06:11Z",
+      "completed_at": "2027-01-01T03:06:57Z",
+      "name": "Analyze (actions)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2027-01-01T03:06:12Z",
+          "completed_at": "2027-01-01T03:06:13Z"
+        },
+        {
+          "name": "Pre Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2027-01-01T03:06:13Z",
+          "completed_at": "2027-01-01T03:06:19Z"
+        },
+        {
+          "name": "Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2027-01-01T03:06:19Z",
+          "completed_at": "2027-01-01T03:06:19Z"
+        },
+        {
+          "name": "Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2027-01-01T03:06:19Z",
+          "completed_at": "2027-01-01T03:06:22Z"
+        },
+        {
+          "name": "Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2027-01-01T03:06:22Z",
+          "completed_at": "2027-01-01T03:06:30Z"
+        },
+        {
+          "name": "Run manual build steps",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2027-01-01T03:06:30Z",
+          "completed_at": "2027-01-01T03:06:30Z"
+        },
+        {
+          "name": "Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2027-01-01T03:06:30Z",
+          "completed_at": "2027-01-01T03:06:52Z"
+        },
+        {
+          "name": "Post Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2027-01-01T03:06:52Z",
+          "completed_at": "2027-01-01T03:06:52Z"
+        },
+        {
+          "name": "Post Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2027-01-01T03:06:52Z",
+          "completed_at": "2027-01-01T03:06:53Z"
+        },
+        {
+          "name": "Post Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2027-01-01T03:06:53Z",
+          "completed_at": "2027-01-01T03:06:53Z"
+        },
+        {
+          "name": "Post Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2027-01-01T03:06:53Z",
+          "completed_at": "2027-01-01T03:06:54Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2027-01-01T03:06:54Z",
+          "completed_at": "2027-01-01T03:06:54Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/check-runs/164366983426",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1001420866,
+      "runner_name": "GitHub Actions 1001420866",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 164366983757,
+      "run_id": 53079925782,
+      "workflow_name": "CodeQL Advanced",
+      "head_branch": "i39436-statuschange-item-ids",
+      "run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53079925782",
+      "run_attempt": 1,
+      "node_id": "CR_kwDONMm6g88AAAAmRQkiTQ",
+      "head_sha": "0ab2e7411dc72a8c5ea0848a4a7c09547be5ebce",
+      "url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/jobs/164366983757",
+      "html_url": "https://github.com/HiromiShikata/npm-cli-github-issue-tower-defence-management/actions/runs/53079925782/job/164366983757",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "created_at": "2027-01-01T03:06:05Z",
+      "started_at": "2027-01-01T03:06:06Z",
+      "completed_at": "2027-01-01T03:07:57Z",
+      "name": "Analyze (javascript-typescript)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2027-01-01T03:06:07Z",
+          "completed_at": "2027-01-01T03:06:08Z"
+        },
+        {
+          "name": "Pre Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2027-01-01T03:06:08Z",
+          "completed_at": "2027-01-01T03:06:13Z"
+        },
+        {
+          "name": "Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2027-01-01T03:06:13Z",
+          "completed_at": "2027-01-01T03:06:13Z"
+        },
+        {
+          "name": "Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2027-01-01T03:06:13Z",
+          "completed_at": "2027-01-01T03:06:16Z"
+        },
+        {
+          "name": "Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2027-01-01T03:06:16Z",
+          "completed_at": "2027-01-01T03:06:31Z"
+        },
+        {
+          "name": "Run manual build steps",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2027-01-01T03:06:31Z",
+          "completed_at": "2027-01-01T03:06:31Z"
+        },
+        {
+          "name": "Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "cancelled",
+          "number": 7,
+          "started_at": "2027-01-01T03:06:31Z",
+          "completed_at": "2027-01-01T03:07:42Z"
+        },
+        {
+          "name": "Post Perform CodeQL Analysis",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2027-01-01T03:07:42Z",
+          "completed_at": "2027-01-01T03:07:43Z"
+        },
+        {
+          "name": "Post Initialize CodeQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2027-01-01T03:07:43Z",
+          "completed_at": "2027-01-01T03:07:53Z"
+        },
+        {
+          "name": "Post Checkout repository",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2027-01-01T03:07:53Z",
+          "completed_at": "2027-01-01T03:07:54Z"
+        },
+        {
+          "name": "Post Run step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2027-01-01T03:07:54Z",
+          "completed_at": "2027-01-01T03:07:56Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2027-01-01T03:07:56Z",
+          "completed_at": "2027-01-01T03:07:56Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/HiromiShikata/npm-cli-github-issue-tower-defence-management/check-runs/164366983757",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1001420872,
+      "runner_name": "GitHub Actions 1001420872",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}
