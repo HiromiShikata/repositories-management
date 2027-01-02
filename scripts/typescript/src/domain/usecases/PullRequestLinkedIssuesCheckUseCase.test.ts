@@ -266,8 +266,6 @@ describe('PullRequestLinkedIssuesCheckUseCase', () => {
   describe('excluded head ref skips the check without extracting or checking anything', () => {
     const excludedHeadRefCases = [
       'release/2026-09-26',
-      'fleet-live',
-      'fleet-live-to-main',
       'dependabot/npm_and_yarn/foo',
     ];
 
@@ -296,8 +294,12 @@ describe('PullRequestLinkedIssuesCheckUseCase', () => {
     );
   });
 
-  describe('head refs that resemble but do not match an exclusion glob are not skipped', () => {
-    const nonExcludedHeadRefCases = ['release', 'my-fleet-live-to-main-thing'];
+  describe('head refs outside the exclusion globs are not skipped', () => {
+    const nonExcludedHeadRefCases = [
+      'release',
+      'fleet-live',
+      'fleet-live-to-main',
+    ];
 
     test.each(nonExcludedHeadRefCases)(
       'head ref %s is not skipped',
@@ -456,8 +458,6 @@ describe('isExcludedHeadRef', () => {
       'dependabot-**',
       'project-common/**',
       'renovate/**',
-      'fleet-live',
-      'fleet-live-to-main',
       'update-dependencies-**',
     ]);
   });
@@ -474,11 +474,11 @@ describe('isExcludedHeadRef', () => {
     { headRef: 'project-common', expected: false },
     { headRef: 'renovate/foo', expected: true },
     { headRef: 'renovate', expected: false },
-    { headRef: 'fleet-live', expected: true },
+    { headRef: 'fleet-live', expected: false },
     { headRef: 'fleet-live-2', expected: false },
     { headRef: 'my-fleet-live-thing', expected: false },
     { headRef: 'fleet-live-archive', expected: false },
-    { headRef: 'fleet-live-to-main', expected: true },
+    { headRef: 'fleet-live-to-main', expected: false },
     { headRef: 'fleet-live-to-main-2', expected: false },
     { headRef: 'my-fleet-live-to-main-thing', expected: false },
     { headRef: 'i1234', expected: false },
