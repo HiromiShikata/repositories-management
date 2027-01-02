@@ -230,7 +230,7 @@ jobs:
       - name: Install commitlint
         id: commitlint-install
         if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         env:
           CLI_VERSION: 21.3.0
           CONFIG_VERSION: 21.3.0
@@ -326,7 +326,7 @@ jobs:
       - name: Check for bare issue-number shorthand
         id: bare-issue
         if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -354,7 +354,7 @@ jobs:
       - name: Wait for commitlint install
         id: commitlint-install-wait
         if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         timeout-minutes: 3
         run: |
           until [ -f /tmp/commitlint-run/install.status ]; do
@@ -366,7 +366,7 @@ jobs:
         id: commitlint-config
         continue-on-error: true
         if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         env:
           ROOT: ${{ steps.base-revision-export.outputs.root }}
         run: |
@@ -383,7 +383,7 @@ jobs:
       - name: Lint commits
         id: commit-lint-run
         if: >-
-          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true' && github.head_ref != 'fleet-live' && github.head_ref != 'fleet-live-to-main'
+          github.event_name == 'pull_request' && vars.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI != 'true'
         continue-on-error: true
         env:
           NODE_PATH: /tmp/commitlint-run/node_modules
