@@ -85,44 +85,26 @@ const stepRunsForContext = (stepName: string, context: GitHubActionsExpressionCo
   return evaluateGitHubActionsIfExpression(condition.replace(/github\.event_name/g, "'pull_request'").replace(/vars\.PULL_REQUEST_CHECKS_IN_REPOSITORY_CI/g, "'false'"), context);
 };
 
-describe('"if" condition expressions gating fleet-live steps on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
-  const fleetLiveGatedStepNames = [
-    bareIssueNumberShorthandStepName,
-    installCommitlintStepName,
-    lintCommitsStepName,
+describe('"if" condition expressions of the pull request checks do not depend on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
+  const stepAndHeadRefCases: [string, string][] = [
+    [bareIssueNumberShorthandStepName, 'hotfix-branch'],
+    [bareIssueNumberShorthandStepName, 'release-candidate-branch'],
+    [bareIssueNumberShorthandStepName, 'i757'],
+    [installCommitlintStepName, 'hotfix-branch'],
+    [installCommitlintStepName, 'release-candidate-branch'],
+    [installCommitlintStepName, 'i757'],
+    [lintCommitsStepName, 'hotfix-branch'],
+    [lintCommitsStepName, 'release-candidate-branch'],
+    [lintCommitsStepName, 'i757'],
   ];
 
-  test.each(fleetLiveGatedStepNames)(
-    '%s step evaluates its if: condition to false (skipped) when github.head_ref is fleet-live',
-    (stepName) => {
+  test.each(stepAndHeadRefCases)(
+    '%s step evaluates its if: condition to true (not skipped) when github.head_ref is %s',
+    (stepName, headRef) => {
       const expression = extractIfConditionExpression(stepName);
       expect(
         evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'fleet-live' },
-        }),
-      ).toBe(false);
-    },
-  );
-
-  test.each(fleetLiveGatedStepNames)(
-    '%s step evaluates its if: condition to false (skipped) when github.head_ref is fleet-live-to-main',
-    (stepName) => {
-      const expression = extractIfConditionExpression(stepName);
-      expect(
-        evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'fleet-live-to-main' },
-        }),
-      ).toBe(false);
-    },
-  );
-
-  test.each(fleetLiveGatedStepNames)(
-    '%s step evaluates its if: condition to true (not skipped) when github.head_ref is an ordinary feature branch',
-    (stepName) => {
-      const expression = extractIfConditionExpression(stepName);
-      expect(
-        evaluateGitHubActionsIfExpression(expression, {
-          github: { head_ref: 'i757' },
+          github: { head_ref: headRef },
         }),
       ).toBe(true);
     },
@@ -130,7 +112,7 @@ describe('"if" condition expressions gating fleet-live steps on github.head_ref 
 });
 
 describe('"Check PR title follows conventional commit format" step is never skipped based on github.head_ref (https://github.com/HiromiShikata/repositories-management/issues/757)', () => {
-  test.each(['fleet-live', 'fleet-live-to-main', 'i757'])(
+  test.each(['i757', 'release-candidate', 'main-sync'])(
     'runs unconditionally (if: absent defaults to always-run) when github.head_ref is %s',
     (headRef) => {
       expect(
